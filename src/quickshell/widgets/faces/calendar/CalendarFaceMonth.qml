@@ -197,25 +197,14 @@ Item {
     Rectangle {
         id: bgCard
         anchors.fill: parent
-        color: bgGlass.active ? "transparent" : Qt.alpha(ThemeBackend.surface0, ThemeBackend.elementOpacity)
+        color: Qt.alpha(ThemeBackend.surface0, ThemeBackend.elementOpacity)
         radius: ThemeBackend.clampedBorderRadius !== undefined ? ThemeBackend.clampedBorderRadius : ThemeBackend.borderRadius
-        border.width: 1
-        border.color: Qt.alpha(ThemeBackend.text, bgGlass.active ? 0.08 : 0.05)
         clip: true
 
         WallpaperBlur {
-            z: -2
-            anchors.fill: parent
-            radius: parent.radius
-        }
-
-        GlassFill {
-            id: bgGlass
             z: -1
             anchors.fill: parent
             radius: parent.radius
-            tintColor: ThemeBackend.surface0
-            tintAmount: 0.22
         }
 
         // Main Widget View

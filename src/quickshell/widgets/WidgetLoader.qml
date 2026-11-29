@@ -216,10 +216,16 @@ Item {
         watchChanges: true
         printErrors: false
         onLoaded: (data) => {
+            if (data === null || data === undefined) {
+                widgetsModel.clear();
+                return;
+            }
             if (Array.isArray(data)) {
                 loaderRoot.applyWidgetsArray(data, false);
-            } else if (data === null) {
-                widgetsModel.clear();
+            } else if (typeof data === "object" && data.length !== undefined) {
+                let arr = [];
+                for (let i = 0; i < data.length; i++) arr.push(data[i]);
+                loaderRoot.applyWidgetsArray(arr, false);
             }
         }
         onLoadFailed: widgetsModel.clear()

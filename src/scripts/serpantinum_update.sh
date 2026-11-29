@@ -787,6 +787,36 @@ if os.path.exists(qs_mgr_path):
             qs_content = qs_content.replace(sys_case, sys_case + '\n            pomodoro|timer) app_name="Pomodoro" ;;', 1)
             with open(qs_mgr_path, "w", encoding="utf-8") as f:
                 f.write(qs_content)
+
+# 10. Verifica fix QVariantList in WidgetLoader.qml (caricamento automatico widget all'avvio)
+wl_path = os.path.join(repo, "src", "quickshell", "widgets", "WidgetLoader.qml")
+if os.path.exists(wl_path):
+    with open(wl_path, "r", encoding="utf-8") as f:
+        wl_content = f.read()
+    old_wl = """        onLoaded: (data) => {
+            if (Array.isArray(data)) {
+                loaderRoot.applyWidgetsArray(data, false);
+            } else if (data === null) {
+                widgetsModel.clear();
+            }
+        }"""
+    new_wl = """        onLoaded: (data) => {
+            if (data === null || data === undefined) {
+                widgetsModel.clear();
+                return;
+            }
+            if (Array.isArray(data)) {
+                loaderRoot.applyWidgetsArray(data, false);
+            } else if (typeof data === "object" && data.length !== undefined) {
+                let arr = [];
+                for (let i = 0; i < data.length; i++) arr.push(data[i]);
+                loaderRoot.applyWidgetsArray(arr, false);
+            }
+        }"""
+    if old_wl in wl_content:
+        wl_content = wl_content.replace(old_wl, new_wl, 1)
+        with open(wl_path, "w", encoding="utf-8") as f:
+            f.write(wl_content)
 PYEOF
 }
 

@@ -75,13 +75,28 @@ def parse_natural_date(raw_str, ref_date=None):
 
     s = str(raw_str).strip()
 
-    # Handle ISO 8601 datetime with 'T' (e.g. 2026-11-26T14:30:00Z or 2026-11-26T14:30:00)
-    m_iso_dt = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})", s)
+    # Handle ISO 8601 datetime with 'T' (convert explicit UTC/offset to local timezone)
+    m_iso_dt = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$", s)
     if m_iso_dt:
         try:
-            d_obj = date(int(m_iso_dt.group(1)), int(m_iso_dt.group(2)), int(m_iso_dt.group(3)))
-            t_str = f"{int(m_iso_dt.group(4)):02d}:{m_iso_dt.group(5)}"
-            return d_obj, t_str
+            yy = int(m_iso_dt.group(1))
+            mm = int(m_iso_dt.group(2))
+            dd = int(m_iso_dt.group(3))
+            hh = int(m_iso_dt.group(4))
+            mi = int(m_iso_dt.group(5))
+            ss = int(m_iso_dt.group(6) or 0)
+            tz_str = m_iso_dt.group(7)
+            if tz_str:
+                iso_norm = f"{yy:04d}-{mm:02d}-{dd:02d}T{hh:02d}:{mi:02d}:{ss:02d}"
+                if tz_str == "Z":
+                    iso_norm += "+00:00"
+                elif len(tz_str) == 5 and ":" not in tz_str:
+                    iso_norm += f"{tz_str[:3]}:{tz_str[3:]}"
+                else:
+                    iso_norm += tz_str
+                dt_local = datetime.fromisoformat(iso_norm).astimezone()
+                return dt_local.date(), dt_local.strftime("%H:%M")
+            return date(yy, mm, dd), f"{hh:02d}:{mi:02d}"
         except ValueError:
             pass
 
@@ -846,7 +861,8 @@ def add_todo(title, priority=4, category="", due_date="", description=""):
             args["project_id"] = cfg["project_id"]
         if date_meta["due_date"]:
             if date_meta["due_time"]:
-                args["due"] = {"date": f"{date_meta['due_date']}T{date_meta['due_time']}:00"}
+                dt_naive = datetime.strptime(f"{date_meta['due_date']} {date_meta['due_time']}", "%Y-%m-%d %H:%M")
+                args["due"] = {"date": dt_naive.astimezone().isoformat()}
             else:
                 args["due"] = {"date": date_meta["due_date"]}
         elif due_date and str(due_date).strip():

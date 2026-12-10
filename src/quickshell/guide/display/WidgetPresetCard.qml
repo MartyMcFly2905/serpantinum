@@ -9,8 +9,8 @@ Rectangle {
     required property var tab
     required property string monName
     required property real tileWidth
-    required property var modelData
-    required property int index
+    property var modelData: ({})
+    property int index: 0
     readonly property var rootObj: tab.rootObj
 
     property color accentColor: ThemeBackend.surface0
@@ -50,8 +50,16 @@ Rectangle {
         radius: ThemeBackend.borderRadius
         color: "#ffffff"
         opacity: presetCard.flashOpacity
-        visible: !presetGlass.active
-        PropertyAnimation on opacity { id: flashAnim; to: 0; duration: 400; easing.type: Easing.OutExpo }
+        visible: !presetGlass.active && presetCard.flashOpacity > 0.001
+    }
+
+    NumberAnimation {
+        id: flashAnim
+        target: presetCard
+        property: "flashOpacity"
+        to: 0
+        duration: 400
+        easing.type: Easing.OutExpo
     }
 
     SequentialAnimation {

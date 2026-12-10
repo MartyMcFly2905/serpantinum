@@ -7,6 +7,7 @@ Item {
     anchors.fill: parent
 
     property bool previewMode: false
+    property real surfaceOpacity: 1.0
     property string type: ""
     property string metric: type !== "" ? type : "cpu"
 
@@ -19,10 +20,13 @@ Item {
     property bool isRound: false
 
     property bool compactMode: root.height < Scaler.s(100) || root.width < Scaler.s(140)
+    readonly property bool christmasRunning: Festive.decorations && root.visible && !root.previewMode
+    readonly property real cardRadius: root.compactMode ? Scaler.s(Math.max(0, ThemeBackend.clampedBorderRadius - 2)) : Scaler.s(ThemeBackend.clampedBorderRadius)
+    readonly property int decorSeed: root.metric === "ram" ? 131 : (root.metric === "temp" ? 163 : (root.metric === "disk" ? 197 : 101))
 
     SubscriptionGate {
         target: SysData
-        wanted: root.visible
+        wanted: root.visible && !root.previewMode
     }
 
     readonly property real rawValue: {
@@ -33,7 +37,7 @@ Item {
     }
 
     property real animValue: rawValue
-    Behavior on animValue { enabled: root.visible; NumberAnimation { duration: 800; easing.type: Easing.OutQuint } }
+    Behavior on animValue { enabled: root.visible && !root.previewMode; NumberAnimation { duration: 800; easing.type: Easing.OutQuint } }
 
     readonly property real rawAux: {
         if (root.metric === "ram") return isNaN(SysData.ramGb) ? 0.0 : SysData.ramGb;
@@ -42,9 +46,15 @@ Item {
     }
 
     property real animAux: rawAux
-    Behavior on animAux { enabled: root.visible; NumberAnimation { duration: 800; easing.type: Easing.OutQuint } }
+    Behavior on animAux { enabled: root.visible && !root.previewMode; NumberAnimation { duration: 800; easing.type: Easing.OutQuint } }
 
     readonly property color metricColor: {
+        if (Festive.decorations) {
+            if (root.metric === "ram") return Festive.blue;
+            if (root.metric === "temp") return Festive.red;
+            if (root.metric === "disk") return Festive.gold;
+            return Festive.green;
+        }
         if (root.metric === "ram") return Qt.lighter(ThemeBackend.mauve, 1.15);
         if (root.metric === "temp") return ThemeBackend.mauve;
         if (root.metric === "disk") return Qt.darker(ThemeBackend.mauve, 1.15);
@@ -77,6 +87,7 @@ Item {
         anchors.fill: parent
         blurred: true
         bgOpacity: ThemeBackend.elementOpacity
+        surfaceOpacity: root.surfaceOpacity
         value: root.animValue
         colorBase: ThemeBackend.surface0
         colorFill: root.metricColor
@@ -84,8 +95,21 @@ Item {
         title: root.metricTitle
         subText: root.metricSubText
         valueText: root.metricValueText
-        isLive: root.visible
+        isLive: root.visible && !root.previewMode
         compact: root.compactMode
         scaleFunc: Scaler.s
+    }
+
+    Loader {
+        active: Festive.decorations
+        anchors.fill: parent
+        z: 10
+        sourceComponent: UsageCardChristmasDecor {
+            running: root.christmasRunning
+            cardRadius: root.cardRadius
+            compact: root.compactMode
+            mode: "card"
+            seed: root.decorSeed
+        }
     }
 }

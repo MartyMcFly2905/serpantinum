@@ -21,6 +21,7 @@ Item {
     property string pendingStartQml: ""
 
     signal firstLaunchStarted()
+    signal firstLaunchSkipped()
     signal startAnimations()
     signal firstLaunchFinished()
 
@@ -29,7 +30,11 @@ Item {
         interval: 350
         repeat: false
         onTriggered: {
-            initProcess.running = true;
+            if (doneMarkerView.path !== "") {
+                doneMarkerView.reload();
+            } else {
+                initProcess.running = true;
+            }
         }
     }
 
@@ -124,6 +129,15 @@ Item {
         }
     }
 
+    FileView {
+        id: doneMarkerView
+        path: (typeof Caching !== "undefined" && Caching.stateDir) ? (Caching.stateDir + "/first_launch.done") : ""
+        preload: false
+        printErrors: false
+        onLoaded: root.firstLaunchSkipped()
+        onLoadFailed: initProcess.running = true
+    }
+
     Process {
         id: initProcess
         running: false
@@ -139,9 +153,10 @@ Item {
                         let wp = parts.length > 1 ? parts[1] : "";
                         let startQml = parts.length > 2 ? parts[2] : "";
                         root.runSetup(wp, startQml);
-                        break;
+                        return;
                     }
                 }
+                root.firstLaunchSkipped();
             }
         }
     }

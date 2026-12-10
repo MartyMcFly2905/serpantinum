@@ -27,20 +27,41 @@ Item {
     property int settledSlot: -1
     property var slotLoaded: ({})
     property var slotPruneQueue: []
+    property var pendingReleaseSlots: []
+    property bool crawlingSearch: false
     readonly property int currentSlot: tabLoadOrder(currentTab, hasSubTabs ? currentSubTab : -1)
 
     onCurrentSlotChanged: {
-        tabSettleTimer.interval = slotLoaded[currentSlot] ? 0 : 150;
-        tabSettleTimer.restart();
+        if (visible) settleTab();
+    }
+
+    function queueRelease(order) {
+        if (order < 0 || order === currentSlot) return;
+        if (pendingReleaseSlots.indexOf(order) === -1) {
+            pendingReleaseSlots.push(order);
+        }
+        tabReleaseTimer.restart();
+    }
+
+    function flushPendingReleases(forceCurrent) {
+        tabReleaseTimer.stop();
+        let list = pendingReleaseSlots;
+        pendingReleaseSlots = [];
+        for (let i = 0; i < list.length; i++) {
+            if (forceCurrent || list[i] !== currentSlot) {
+                releaseTab(list[i]);
+            }
+        }
     }
 
     function settleTab() {
-        tabSettleTimer.stop();
         if (!visible) return;
         let previous = settledSlot;
         settledSlot = currentSlot;
         requestLoad(currentSlot);
-        if (previous !== currentSlot) releaseTab(previous);
+        if (previous >= 0 && previous !== currentSlot) {
+            queueRelease(previous);
+        }
     }
 
     function setSlotLoaded(order, loaded) {
@@ -64,6 +85,7 @@ Item {
     property int currentTab: 0
     property int currentSubTab: 0
     property int expandedTab: -1
+    property int expandedSub: -1
 
     property real introBase: 0.0
     property real introSidebar: 0.0
@@ -74,9 +96,9 @@ Item {
     property string searchQuery: ""
     property int searchSelectedIndex: -1
     property string highlightedSettingId: ""
+    property string highlightedSettingSection: ""
     property int highlightToken: 0
     property var pendingHighlightItem: null
-    property int deferredBuilds: 0
 
     property var searchIndexMap: ({})
     property var searchIndex: []
@@ -124,9 +146,11 @@ Item {
         return item._search;
     }
 
+    readonly property var preparedQuery: GuideSearch.prepareQuery(searchQuery)
+
     function highlightSearchText(text, isSelected) {
         if (isSelected) return GuideSearch.escapeHtml(text);
-        return GuideSearch.highlightMatch(text, searchQuery, ThemeBackend.mauve);
+        return GuideSearch.highlightMatch(text, preparedQuery.highlightTokens, ThemeBackend.mauve);
     }
 
     function searchItemTitle(item) {
@@ -144,6 +168,7 @@ Item {
         if (!text) return "";
         let s = String(text).trim();
         if (s === "") return "";
+        if (s.indexOf(".") === -1 || s.indexOf(" ") !== -1) return s;
         let res = I18n.t(s);
         return res ? res : s;
     }
@@ -162,12 +187,44 @@ Item {
         return tabsModel.findIndex(t => matchesTabKey(t, clean));
     }
 
+    function leafIndex(tabModel, idx) {
+        let st = tabModel && tabModel.subtabs ? tabModel.subtabs[idx] : null;
+        return st && st.isGroup ? st.firstLeaf : idx;
+    }
+
     function findSubIndex(tabModel, clean) {
-        return tabModel && tabModel.subtabs ? tabModel.subtabs.findIndex(st => matchesTabKey(st, clean)) : -1;
+        return tabModel && tabModel.subtabs ? leafIndex(tabModel, tabModel.subtabs.findIndex(st => matchesTabKey(st, clean))) : -1;
+    }
+
+    function selectSub(idx) {
+        currentSubTab = idx;
+        let st = currentTabModel && currentTabModel.subtabs ? currentTabModel.subtabs[idx] : null;
+        expandedSub = st && st.groupIndex >= 0 ? st.groupIndex : -1;
+    }
+
+    function stepSub(tabModel, from, dir) {
+        let st = tabModel.subtabs;
+        let i = from;
+        let cur = st[from];
+        if (cur && cur.groupIndex >= 0 && expandedSub !== cur.groupIndex) {
+            i = dir > 0 ? cur.groupIndex + st[cur.groupIndex].childCount : cur.groupIndex;
+        }
+        i += dir;
+        while (i >= 0 && i < st.length) {
+            if (!st[i].isGroup) return i;
+            i += dir;
+        }
+        return -1;
     }
 
     function tabTitle(model) {
         return I18n.t("guide.tabs." + (model.key || model.id).toLowerCase());
+    }
+
+    function subTitle(tabModel, idx) {
+        let st = tabModel.subtabs[idx];
+        if (st.groupIndex >= 0) return tabTitle(tabModel.subtabs[st.groupIndex]) + " › " + tabTitle(st);
+        return tabTitle(st);
     }
 
     function resolveTabTitle(tabKey) {
@@ -184,7 +241,7 @@ Item {
             let t = tabsModel[i];
             if (cleanTab !== "" && !matchesTabKey(t, cleanTab)) continue;
             let sIdx = findSubIndex(t, cleanSub);
-            if (sIdx >= 0) return tabTitle(t.subtabs[sIdx]);
+            if (sIdx >= 0) return subTitle(t, sIdx);
         }
         return resolveI18nText(subtabKey);
     }
@@ -198,7 +255,7 @@ Item {
                 let sIdx = -1;
                 if (subKey !== undefined && subKey !== null && subKey !== "") {
                     let sNum = parseInt(subKey);
-                    if (!isNaN(sNum) && t.subtabs && sNum >= 0 && sNum < t.subtabs.length) sIdx = sNum;
+                    if (!isNaN(sNum) && t.subtabs && sNum >= 0 && sNum < t.subtabs.length) sIdx = leafIndex(t, sNum);
                     else sIdx = findSubIndex(t, cleanTabKey(subKey));
                 }
                 return { tabIndex: i, subIndex: sIdx };
@@ -282,6 +339,16 @@ Item {
         scheduleSearchRebuild();
     }
 
+    function detachSearchTarget(key, target) {
+        if (!key) return;
+        let item = searchIndexMap[key];
+        if (!item) return;
+        if (!target || item.target === target) {
+            item.target = null;
+            item.onSelected = null;
+        }
+    }
+
     function unregisterSearchItem(idOrKey) {
         if (!idOrKey) return;
         let key = String(idOrKey).trim();
@@ -316,8 +383,14 @@ Item {
     }
 
     function pruneSearchSlots() {
-        let orders = slotPruneQueue.filter(o => slotLoaded[o]);
+        let orders = slotPruneQueue.filter(function(o) {
+            if (!slotLoaded[o]) return false;
+            let tabItem = contentArea ? contentArea.slotItemAtOrder(o) : null;
+            if (tabItem && typeof tabItem.crawlStep === "function") return false;
+            return true;
+        });
         slotPruneQueue = [];
+        if (orders.length === 0) return;
         let changed = false;
         for (let k in searchIndexMap) {
             let item = searchIndexMap[k];
@@ -359,35 +432,45 @@ Item {
     function resetSearchIndex() {
         searchLoadTimer.stop();
         searchSaveTimer.stop();
+        crawlingSearch = false;
         for (let k in searchIndexMap) {
             if (!searchIndexMap[k].target) delete searchIndexMap[k];
         }
         searchLoadCursor = 0;
         searchIndexReady = false;
         rebuildSearchIndex();
-        if (visible) searchIndexStartTimer.restart();
+        if (visible && searchActive) crawlSearchStep();
     }
 
     function crawlSearchStep() {
-        if (searchLoadCursor > 0) releaseTab(searchLoadCursor - 1);
+        if (searchLoadCursor > 0) {
+            let prevOrder = searchLoadCursor - 1;
+            let prevItem = contentArea ? contentArea.slotItemAtOrder(prevOrder) : null;
+            if (prevItem && typeof prevItem.crawlStep === "function" && prevItem.crawlStep()) {
+                searchLoadTimer.restart();
+                return;
+            }
+            releaseTab(prevOrder);
+        }
         if (searchLoadCursor >= totalTabSlots) {
+            crawlingSearch = false;
             searchIndexReady = true;
             rebuildSearchIndex();
+            Qt.callLater(gc);
             return;
         }
+        crawlingSearch = true;
         requestLoad(searchLoadCursor++);
         searchLoadTimer.restart();
     }
 
     readonly property var filteredSearchResults: {
-        let q = searchQuery.trim();
-        if (q === "") return [];
-        let tokens = GuideSearch.tokenize(q);
-        if (tokens.length === 0) return [];
+        let pq = preparedQuery;
+        if (pq.tokens.length === 0) return [];
         let hits = [];
         for (let i = 0; i < searchIndex.length; i++) {
             let item = searchIndex[i];
-            let score = GuideSearch.scoreEntry(preparedSearchEntry(item), q, tokens);
+            let score = GuideSearch.scoreEntry(preparedSearchEntry(item), pq.norm, pq.tokens, pq.norm, pq.compact);
             if (score < 0) continue;
             hits.push({ item: item, score: score });
         }
@@ -436,7 +519,7 @@ Item {
                     tg.subgroupsMap[sIdx] = {
                         subKey: stModel.key || stModel.id,
                         subIndex: sIdx,
-                        title: tabTitle(stModel),
+                        title: subTitle(tModel, sIdx),
                         icon: stModel.icon || "󰒓",
                         bestScore: hit.score,
                         hits: []
@@ -553,7 +636,8 @@ Item {
         }
     }
 
-    function triggerHighlight(settingId) {
+    function triggerHighlight(settingId, section) {
+        highlightedSettingSection = section || "";
         highlightedSettingId = settingId;
         highlightToken++;
     }
@@ -566,7 +650,6 @@ Item {
         searchSelectedIndex = 0;
         searchFocusTimer.restart();
         if (!searchIndexReady && !searchLoadTimer.running) {
-            searchIndexStartTimer.stop();
             crawlSearchStep();
         }
     }
@@ -616,11 +699,33 @@ Item {
             }
         }
         if (!handled) {
-            triggerHighlight(item.id);
+            triggerHighlight(item.id, item.section || "");
         }
     }
 
-    property var tabsModel: [
+    readonly property var tabsModel: tabsDefinition.map(t => t.subtabs ? Object.assign({}, t, { subtabs: flattenSubtabs(t.subtabs) }) : t)
+
+    function flattenSubtabs(list) {
+        let out = [];
+        for (let i = 0; i < list.length; i++) {
+            let st = list[i];
+            let children = st.subtabs;
+            let group = out.length;
+            let entry = Object.assign({}, st, { flatIndex: group, groupIndex: -1, isGroup: !!(children && children.length > 0) });
+            delete entry.subtabs;
+            if (entry.isGroup) {
+                entry.firstLeaf = group + 1;
+                entry.childCount = children.length;
+            }
+            out.push(entry);
+            for (let c = 0; entry.isGroup && c < children.length; c++) {
+                out.push(Object.assign({}, children[c], { flatIndex: out.length, groupIndex: group, isGroup: false }));
+            }
+        }
+        return out;
+    }
+
+    readonly property var tabsDefinition: [
         { id: "Welcome", key: "welcome", name: "Welcome", icon: "󰋜", file: "WelcomeTab.qml" },
         {
             id: "General",
@@ -630,7 +735,16 @@ Item {
             file: "general/GeneralTab.qml",
             subtabs: [
                 { id: "GeneralMain", key: "general_main", name: "General", icon: "󰒓", file: "general/GeneralTab.qml" },
-                { id: "GeneralPresets", key: "general_presets", name: "Presets", icon: "󰆓", file: "general/GeneralPresetsTab.qml" },
+                {
+                    id: "GeneralPresets",
+                    key: "general_presets",
+                    name: "Presets",
+                    icon: "󰆓",
+                    subtabs: [
+                        { id: "GeneralPresetsPersonal", key: "general_presets_personal", name: "Personal", icon: "󰀄", file: "general/GeneralPresetsTab.qml" },
+                        { id: "GeneralPresetsCommunity", key: "general_presets_community", name: "Community", icon: "󰡉", file: "general/CommunityPresetsTab.qml" }
+                    ]
+                },
                 { id: "GeneralWeather", key: "general_weather", name: "Weather", icon: "󰖕", file: "general/GeneralWeatherTab.qml" }
             ]
         },
@@ -673,7 +787,17 @@ Item {
         { id: "Dock", key: "dock", name: "Dock", icon: "󰮯", file: "DockTab.qml" },
         { id: "Launcher", key: "launcher", name: "Launcher", icon: "󰵆", file: "LauncherTab.qml" },
         { id: "On-Screen Display", key: "osd", name: "On-Screen Display", icon: "󰕾", file: "OnScreenDisplayTab.qml" },
-        { id: "Notifications", key: "notifications", name: "Notifications", icon: "󰂚", file: "notifications/NotificationsTab.qml" },
+        {
+            id: "Notifications",
+            key: "notifications",
+            name: "Notifications",
+            icon: "󰂚",
+            file: "notifications/NotificationsTab.qml",
+            subtabs: [
+                { id: "NotificationsMain", key: "notifications_main", name: "Notifications", icon: "󰂚", file: "notifications/NotificationsTab.qml" },
+                { id: "NotificationsStyles", key: "notifications_styles", name: "Styles", icon: "󰏘", file: "notifications/NotificationsStylesTab.qml" }
+            ]
+        },
         { id: "Screenshot", key: "screenshot", name: "Screenshot", icon: "󰹑", file: "screenshot/ScreenshotTab.qml" },
         { id: "Wellbeing", key: "wellbeing", name: "Wellbeing", icon: "󰄉", separatorBefore: true, file: "wellbeing/DigitalWellbeingTab.qml" },
         { id: "Idle", key: "idle", name: "Idle", icon: "󰒲", file: "IdleTab.qml" },
@@ -710,8 +834,13 @@ Item {
         }
     }
 
+    property bool lastTabRestored: false
+    property string pendingTabTarget: ""
+    property int tabTargetToken: 0
+
     function activate(arg) {
         if (arg !== undefined && arg !== null && String(arg) !== "") {
+            lastTabRestored = true;
             gotoTab(arg);
         }
     }
@@ -743,23 +872,29 @@ Item {
     function gotoTab(tabName, subTabName) {
         if (tabName === undefined || tabName === null || tabName === "") return;
         tabName = String(tabName);
+        let extraTarget = "";
         if (!subTabName && tabName.indexOf(":") !== -1) {
             let parts = tabName.split(":");
             tabName = parts[0];
             subTabName = parts[1];
+            if (parts.length > 2) extraTarget = parts.slice(2).join(":");
         }
         let r = resolveIndices(tabName, subTabName);
         let num = parseInt(tabName);
         if (r.tabIndex < 0 && !isNaN(num) && num >= 0 && num < tabsModel.length) {
             let t = tabsModel[num];
             let sNum = parseInt(subTabName);
-            r = { tabIndex: num, subIndex: (!isNaN(sNum) && t.subtabs && sNum >= 0 && sNum < t.subtabs.length) ? sNum : 0 };
+            r = { tabIndex: num, subIndex: (!isNaN(sNum) && t.subtabs && sNum >= 0 && sNum < t.subtabs.length) ? leafIndex(t, sNum) : 0 };
         }
         if (r.tabIndex < 0) return;
         currentTab = r.tabIndex;
         let t = tabsModel[r.tabIndex];
         expandedTab = (t.subtabs && t.subtabs.length > 0) ? r.tabIndex : -1;
-        currentSubTab = Math.max(0, r.subIndex);
+        selectSub(Math.max(0, r.subIndex));
+        if (extraTarget !== "") {
+            pendingTabTarget = extraTarget;
+            tabTargetToken++;
+        }
     }
 
     function getTabProgress(idx) {
@@ -793,27 +928,24 @@ Item {
     function nextTab() {
         let parentTab = tabsModel[currentTab];
         if (parentTab && parentTab.subtabs && parentTab.subtabs.length > 0 && expandedTab === currentTab) {
-            if (currentSubTab < parentTab.subtabs.length - 1) {
-                currentSubTab++;
+            let n = stepSub(parentTab, currentSubTab, 1);
+            if (n >= 0) {
+                selectSub(n);
                 return;
             }
         }
         currentTab = (currentTab + 1) % tabsModel.length;
         let nextParent = tabsModel[currentTab];
-        if (nextParent && nextParent.subtabs && nextParent.subtabs.length > 0) {
-            expandedTab = currentTab;
-            currentSubTab = 0;
-        } else {
-            expandedTab = -1;
-            currentSubTab = 0;
-        }
+        expandedTab = (nextParent && nextParent.subtabs && nextParent.subtabs.length > 0) ? currentTab : -1;
+        selectSub(0);
     }
 
     function prevTab() {
         let parentTab = tabsModel[currentTab];
         if (parentTab && parentTab.subtabs && parentTab.subtabs.length > 0 && expandedTab === currentTab) {
-            if (currentSubTab > 0) {
-                currentSubTab--;
+            let n = stepSub(parentTab, currentSubTab, -1);
+            if (n >= 0) {
+                selectSub(n);
                 return;
             }
         }
@@ -821,10 +953,10 @@ Item {
         let prevParent = tabsModel[currentTab];
         if (prevParent && prevParent.subtabs && prevParent.subtabs.length > 0) {
             expandedTab = currentTab;
-            currentSubTab = prevParent.subtabs.length - 1;
+            selectSub(prevParent.subtabs.length - 1);
         } else {
             expandedTab = -1;
-            currentSubTab = 0;
+            selectSub(0);
         }
     }
 
@@ -919,28 +1051,19 @@ Item {
     }
 
     Timer {
-        id: tabSettleTimer
-        interval: 150
+        id: tabReleaseTimer
+        interval: 160
         repeat: false
-        onTriggered: root.settleTab()
+        onTriggered: root.flushPendingReleases(false)
     }
 
     Timer {
         id: searchLoadTimer
-        interval: 100
+        interval: 30
         repeat: false
         onTriggered: {
-            if (closeSequence.running || root.deferredBuilds > 0) restart();
+            if (closeSequence.running) restart();
             else root.crawlSearchStep();
-        }
-    }
-
-    Timer {
-        id: searchIndexStartTimer
-        interval: 700
-        repeat: false
-        onTriggered: {
-            if (root.visible && !root.searchIndexReady && !searchLoadTimer.running) root.crawlSearchStep();
         }
     }
 
@@ -948,10 +1071,7 @@ Item {
         id: searchPruneTimer
         interval: 500
         repeat: false
-        onTriggered: {
-            if (root.deferredBuilds > 0) restart();
-            else root.pruneSearchSlots();
-        }
+        onTriggered: root.pruneSearchSlots()
     }
 
     Timer {
@@ -982,12 +1102,6 @@ Item {
 
     onVisibleChanged: {
         if (visible) {
-            searchIndexStartTimer.restart();
-        } else {
-            searchIndexStartTimer.stop();
-            if (searchLoadCursor > 0) releaseTab(searchLoadCursor - 1);
-        }
-        if (visible) {
             settleTab();
             forceActiveFocus();
             focusTimer.restart();
@@ -995,14 +1109,22 @@ Item {
         } else {
             closeSequence.stop();
             shellStartupSequence.stop();
-            tabSettleTimer.stop();
+            tabReleaseTimer.stop();
             searchLoadTimer.stop();
             highlightTimer.stop();
             searchClearTimer.stop();
             searchRebuildTimer.stop();
+            crawlingSearch = false;
+            if (searchLoadCursor > 0) releaseTab(searchLoadCursor - 1);
+            flushPendingReleases(true);
+            if (settledSlot >= 0) {
+                let prev = settledSlot;
+                settledSlot = -1;
+                releaseTab(prev);
+            }
             clearSearchHaystacks();
-            rebuildSearchIndex();
             pendingHighlightItem = null;
+            pendingTabTarget = "";
             introBase = 0.0;
             introSidebar = 0.0;
             introContent = 0.0;
@@ -1012,13 +1134,13 @@ Item {
             searchQuery = "";
             searchSelectedIndex = -1;
             if (contentArea.searchInput) contentArea.searchInput.text = "";
+            Qt.callLater(gc);
         }
     }
 
     Component.onCompleted: {
         if (visible) {
             settleTab();
-            searchIndexStartTimer.restart();
             forceActiveFocus();
             focusTimer.restart();
             resetAndPlayIntro();
@@ -1099,6 +1221,8 @@ Item {
         }
     }
 
+    property string _lastSavedTab: ""
+
     Timer {
         id: saveTabDebounceTimer
         interval: 350
@@ -1107,7 +1231,10 @@ Item {
             let t = root.currentTabModel;
             let st = root.hasSubTabs ? root.currentTabModel.subtabs[root.currentSubTab] : null;
             let val = t ? (t.key + (st ? ":" + st.key : "")) : "";
-            if (val !== "") lastTabWatcher.setText(val + "\n");
+            if (val !== "" && val !== root._lastSavedTab) {
+                root._lastSavedTab = val;
+                lastTabWatcher.setText(val + "\n");
+            }
         }
     }
 
@@ -1124,10 +1251,14 @@ Item {
     FileView {
         id: lastTabWatcher
         path: Caching.getCacheDir("guide") + "/last_tab.txt"
+        printErrors: false
         onLoaded: {
+            if (root.lastTabRestored) return;
+            root.lastTabRestored = true;
             try {
                 let val = text().trim();
                 if (val !== "") {
+                    root._lastSavedTab = val;
                     if (val.indexOf(":") !== -1) {
                         let parts = val.split(":");
                         root.gotoTab(parts[0], parts[1]);
@@ -1241,8 +1372,10 @@ Item {
             anchors.fill: parent
             radius: ThemeBackend.clampedBorderRadius
             color: Qt.alpha(ThemeBackend.base, ThemeBackend.elementOpacity)
+            property Item glassBackdropItem: mainBgBlur
 
             WallpaperBlur {
+                id: mainBgBlur
                 z: -1
                 anchors.fill: parent
                 topLeftRadius: parent.topLeftRadius

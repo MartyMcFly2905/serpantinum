@@ -13,7 +13,7 @@ BarModuleCard {
     styles: card.tab.workspaceStyles
     currentStyle: card.tab.workspacesStyle
     styleSettingId: "bar_workspaces_style"
-    styleKeywords: "pills numbers pacman morph trace workspaces style"
+    styleKeywords: "pills numbers pacman morph trace christmas gifts workspaces style"
     styleIcon: "󰮯"
     styleTitle: I18n.t("guide.bar.workspaces.style.title", "Workspaces style")
     styleDescription: I18n.t("guide.bar.workspaces.style.desc", "Choose the visual style for workspace indicators")
@@ -22,8 +22,10 @@ BarModuleCard {
     widgetComponent: Component {
         BarPreviewWidget {
             isPreview: false
-            moduleActive: true
+            moduleActive: tab ? tab.visible : false
             property int workspaceCount: 5
+            property string workspacesAccent: tab.accentFor("workspaces")
+            property color moduleAccent: ThemeBackend.accentColor(workspacesAccent)
             property int activeIndex: 1
             property var shownIndices: [0, 1, 2, 3, 4]
             property int shownCount: 5

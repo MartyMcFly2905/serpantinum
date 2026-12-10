@@ -9,9 +9,12 @@ import Quickshell.Networking
 import "../../../reusables"
 import "../../../"
 import "../../"
+import "../christmas"
 
 BarPillFaceBase {
     id: root
+
+    readonly property color moduleAccent: themeAccent("wifi")
 
     property string wifiStyle: String(readSetting("wifiStyle", "wifi.style", "button"))
     property bool showIcon: Boolean(readSetting("wifiShowIcon", "wifi.showIcon", true))
@@ -31,6 +34,19 @@ BarPillFaceBase {
 
     property var ethDevice: null
     property var wifiDevice: null
+    property var connectedNetwork: null
+    property bool _updateQueued: false
+
+    function scheduleUpdate() {
+        if (root._updateQueued) return;
+        root._updateQueued = true;
+        Qt.callLater(root._flushUpdate);
+    }
+
+    function _flushUpdate() {
+        root._updateQueued = false;
+        root.updateNetworkData();
+    }
 
     Component.onCompleted: {
         findDevices();
@@ -110,6 +126,7 @@ BarPillFaceBase {
         }
 
         if (!isWifiEnabled) {
+            if (root.connectedNetwork !== null) root.connectedNetwork = null;
             wifiSsid = "";
             wifiIcon = "󰤮";
             return;
@@ -124,6 +141,7 @@ BarPillFaceBase {
                 break;
             }
         }
+        if (root.connectedNetwork !== connectedNet) root.connectedNetwork = connectedNet;
 
         if (connectedNet) {
             wifiSsid = connectedNet.name || connectedNet.ssid || "";
@@ -145,10 +163,10 @@ BarPillFaceBase {
         Connections {
             target: Networking
             ignoreUnknownSignals: true
-            function onWifiEnabledChanged() { root.updateNetworkData(); }
+            function onWifiEnabledChanged() { root.scheduleUpdate(); }
             function onDevicesChanged() {
                 root.findDevices();
-                root.updateNetworkData();
+                root.scheduleUpdate();
             }
         }
 
@@ -157,40 +175,48 @@ BarPillFaceBase {
             ignoreUnknownSignals: true
             function onObjectInsertedPost(object, index) {
                 root.findDevices();
-                root.updateNetworkData();
+                root.scheduleUpdate();
             }
             function onObjectRemovedPost(object, index) {
                 root.findDevices();
-                root.updateNetworkData();
+                root.scheduleUpdate();
             }
             function onCountChanged() {
                 root.findDevices();
-                root.updateNetworkData();
+                root.scheduleUpdate();
             }
         }
 
         Connections {
             target: root.ethDevice || null
             ignoreUnknownSignals: true
-            function onConnectedChanged() { root.updateNetworkData(); }
-            function onStateChanged() { root.updateNetworkData(); }
-            function onHasLinkChanged() { root.updateNetworkData(); }
+            function onConnectedChanged() { root.scheduleUpdate(); }
+            function onStateChanged() { root.scheduleUpdate(); }
+            function onHasLinkChanged() { root.scheduleUpdate(); }
         }
 
         Connections {
             target: root.wifiDevice || null
             ignoreUnknownSignals: true
-            function onConnectedChanged() { root.updateNetworkData(); }
-            function onStateChanged() { root.updateNetworkData(); }
-            function onNetworksChanged() { root.updateNetworkData(); }
+            function onConnectedChanged() { root.scheduleUpdate(); }
+            function onStateChanged() { root.scheduleUpdate(); }
+            function onNetworksChanged() { root.scheduleUpdate(); }
         }
 
         Connections {
             target: (root.wifiDevice && root.wifiDevice.networks) ? root.wifiDevice.networks : null
             ignoreUnknownSignals: true
-            function onObjectInsertedPost(object, index) { root.updateNetworkData(); }
-            function onObjectRemovedPost(object, index) { root.updateNetworkData(); }
-            function onCountChanged() { root.updateNetworkData(); }
+            function onObjectInsertedPost(object, index) { root.scheduleUpdate(); }
+            function onObjectRemovedPost(object, index) { root.scheduleUpdate(); }
+            function onCountChanged() { root.scheduleUpdate(); }
+        }
+
+        Connections {
+            target: root.connectedNetwork || null
+            ignoreUnknownSignals: true
+            function onSignalStrengthChanged() { root.scheduleUpdate(); }
+            function onNameChanged() { root.scheduleUpdate(); }
+            function onSsidChanged() { root.scheduleUpdate(); }
         }
 
         Repeater {
@@ -204,14 +230,14 @@ BarPillFaceBase {
                     } else if (device && device.type === DeviceType.Wifi) {
                         root.wifiDevice = device;
                     }
-                    root.updateNetworkData();
+                    root.scheduleUpdate();
                 }
                 Connections {
                     target: device || null
                     ignoreUnknownSignals: true
-                    function onStateChanged() { root.updateNetworkData(); }
-                    function onConnectedChanged() { root.updateNetworkData(); }
-                    function onHasLinkChanged() { root.updateNetworkData(); }
+                    function onStateChanged() { root.scheduleUpdate(); }
+                    function onConnectedChanged() { root.scheduleUpdate(); }
+                    function onHasLinkChanged() { root.scheduleUpdate(); }
                 }
             }
         }
@@ -221,15 +247,12 @@ BarPillFaceBase {
             model: root.wifiDevice ? root.wifiDevice.networks : null
             Item {
                 property var network: modelData
-                Component.onCompleted: root.updateNetworkData()
+                Component.onCompleted: root.scheduleUpdate()
                 Connections {
                     target: network || null
                     ignoreUnknownSignals: true
-                    function onSignalStrengthChanged() { root.updateNetworkData(); }
-                    function onStateChanged() { root.updateNetworkData(); }
-                    function onConnectedChanged() { root.updateNetworkData(); }
-                    function onNameChanged() { root.updateNetworkData(); }
-                    function onSsidChanged() { root.updateNetworkData(); }
+                    function onStateChanged() { root.scheduleUpdate(); }
+                    function onConnectedChanged() { root.scheduleUpdate(); }
                 }
             }
         }
@@ -254,7 +277,7 @@ BarPillFaceBase {
             font.pixelSize: s(root.isCompact ? 14 : 15)
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            color: root.textMouseArea.containsMouse ? Qt.lighter(ThemeBackend.blue, 1.15) : (root.isActive ? ThemeBackend.blue : ThemeBackend.subtext0)
+            color: root.textMouseArea.containsMouse ? Qt.lighter(root.moduleAccent, 1.15) : (root.isActive ? root.moduleAccent : ThemeBackend.subtext0)
             Behavior on color { ColorAnimation { duration: 150 } }
         }
     }
@@ -285,7 +308,7 @@ BarPillFaceBase {
             iconFontSize: s(root.isCompact ? 14 : 15)
             buttonText: root.showName ? root.effectiveName : ""
             textFontSize: s(root.isCompact ? 11 : 12)
-            accentColor: isActive ? (root.isCompact ? Qt.lighter(ThemeBackend.blue, 1.08) : ThemeBackend.blue) : (root.isCompact ? Qt.lighter(ThemeBackend.surface0, 1.18) : ThemeBackend.surface0)
+            accentColor: root.festiveFill(isActive ? (root.isCompact ? Qt.lighter(root.moduleAccent, 1.08) : root.moduleAccent) : (root.isCompact ? Qt.lighter(ThemeBackend.surface0, 1.18) : ThemeBackend.surface0), isActive)
             textColor: isActive ? ThemeBackend.base : (root.isCompact ? Qt.lighter(ThemeBackend.text, 1.05) : ThemeBackend.text)
 
             property real targetWidth: (root.showIcon || root.showName) ? implicitWidth : 0
@@ -297,6 +320,22 @@ BarPillFaceBase {
             Behavior on opacity { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
 
             onClicked: root.togglePanel("network", "wifi")
+
+            Loader {
+                anchors.fill: parent
+                active: root.isChristmasStyle
+                sourceComponent: FestivePillDecor {
+                    radius: wifiPill.cornerRadius
+                    u: root.s(1)
+                    compact: root.isCompact
+                    hovered: wifiPill.isHoveredOrHighlighted
+                    active: wifiPill.isActive
+                    running: root.isFaceVisible
+                    mirrored: I18n.rtl
+                    seed: 11
+                    bulbColor: Festive.blue
+                }
+            }
         }
     }
 
@@ -304,6 +343,7 @@ BarPillFaceBase {
         id: sideButtonComponent
 
         ClickButton {
+            id: wifiSide
             width: s(root.isCompact ? 28 : 30)
             height: (root.showIcon || root.showName) ? s(root.isCompact ? 28 : 30) : 0
             cornerRadius: Math.max(0, ThemeBackend.borderRadius - s(2))
@@ -312,9 +352,25 @@ BarPillFaceBase {
             iconFontSize: s(root.isCompact ? 14 : 15)
             buttonText: (!root.showIcon && root.showName) ? (root.effectiveName.length > 3 ? root.effectiveName.substring(0, 3) : root.effectiveName) : ""
             textFontSize: s(root.isCompact ? 9 : 10)
-            accentColor: root.isActive ? (root.isCompact ? Qt.lighter(ThemeBackend.blue, 1.08) : ThemeBackend.blue) : (root.isCompact ? Qt.lighter(ThemeBackend.surface0, 1.18) : ThemeBackend.surface0)
+            accentColor: root.festiveFill(root.isActive ? (root.isCompact ? Qt.lighter(root.moduleAccent, 1.08) : root.moduleAccent) : (root.isCompact ? Qt.lighter(ThemeBackend.surface0, 1.18) : ThemeBackend.surface0), root.isActive)
             textColor: root.isActive ? ThemeBackend.base : (root.isCompact ? Qt.lighter(ThemeBackend.text, 1.05) : ThemeBackend.text)
             onClicked: root.togglePanel("network", "wifi")
+
+            Loader {
+                anchors.fill: parent
+                active: root.isChristmasStyle
+                sourceComponent: FestivePillDecor {
+                    radius: wifiSide.cornerRadius
+                    u: root.s(1)
+                    compact: root.isCompact
+                    hovered: wifiSide.isHoveredOrHighlighted
+                    active: root.isActive
+                    running: root.isFaceVisible
+                    mirrored: I18n.rtl
+                    seed: 11
+                    bulbColor: Festive.blue
+                }
+            }
         }
     }
 }

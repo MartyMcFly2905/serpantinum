@@ -53,6 +53,7 @@ Item {
 
     readonly property real baseW: Scaler.s(360)
     readonly property real baseH: Scaler.s(280)
+    readonly property bool christmasRunning: Festive.decorations && root.visible && !root.previewMode
 
     Item {
         id: stage
@@ -64,9 +65,38 @@ Item {
         y: (parent.height - height * scale) / 2
 
         Loader {
+            active: Festive.decorations
+            anchors.fill: parent
+            z: -1
+            enabled: false
+            sourceComponent: Component {
+                TimerChristmasDecor {
+                    fixedMode: root.fixedMode
+                    running: root.christmasRunning
+                    overlay: false
+                }
+            }
+        }
+
+        Loader {
             id: panelLoader
             anchors.fill: parent
             sourceComponent: root.fixedMode === 1 ? stopwatchPanel : (root.fixedMode === 2 ? pomodoroPanel : timerPanel)
+        }
+
+        Loader {
+            active: Festive.decorations
+            anchors.fill: parent
+            z: 10
+            enabled: false
+            sourceComponent: Component {
+                TimerChristmasDecor {
+                    fixedMode: root.fixedMode
+                    running: root.christmasRunning
+                    overlay: true
+                    panelItem: panelLoader.item
+                }
+            }
         }
     }
 
@@ -74,7 +104,8 @@ Item {
         id: timerPanel
         FocusTimerPanel {
             scaleFn: Scaler.s
-            isActiveTab: root.Window.active
+            isActiveTab: !root.previewMode && root.Window.active
+            widgetVisible: root.visible && !root.previewMode
             contentGap: Scaler.s(16)
         }
     }
@@ -83,7 +114,8 @@ Item {
         id: stopwatchPanel
         FocusStopwatchPanel {
             scaleFn: Scaler.s
-            isActiveTab: root.Window.active
+            isActiveTab: !root.previewMode && root.Window.active
+            widgetVisible: root.visible && !root.previewMode
             contentGap: Scaler.s(16)
         }
     }
@@ -92,7 +124,8 @@ Item {
         id: pomodoroPanel
         FocusPomodoroPanel {
             scaleFn: Scaler.s
-            isActiveTab: root.Window.active
+            isActiveTab: !root.previewMode && root.Window.active
+            widgetVisible: root.visible && !root.previewMode
             contentGap: Scaler.s(16)
         }
     }

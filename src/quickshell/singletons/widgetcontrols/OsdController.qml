@@ -50,7 +50,7 @@ Item {
     property bool isInitialized: false
 
     SubscriptionGate {
-        target: KeyboardLayout
+        target: controller.wantsKeyboardLayout ? KeyboardLayout : null
         wanted: controller.wantsKeyboardLayout
     }
 
@@ -67,8 +67,8 @@ Item {
     function syncKeyboardLayoutSetting() {
         let enabled = readWantsKeyboardLayout();
         if (enabled === controller.wantsKeyboardLayout) return;
-        let wasInactive = !KeyboardLayout.active;
         if (enabled) {
+            let wasInactive = !KeyboardLayout.active;
             controller.kbLayoutInitialized = false;
             controller.lastKeyboardLayout = "";
             controller.wantsKeyboardLayout = true;
@@ -124,7 +124,7 @@ Item {
     }
 
     Connections {
-        target: KeyboardLayout
+        target: controller.wantsKeyboardLayout ? KeyboardLayout : null
         enabled: controller.wantsKeyboardLayout
         function onFullLayoutChanged() { controller.handleKeyboardLayoutUpdate(); }
         function onReadyChanged() { controller.handleKeyboardLayoutUpdate(); }
@@ -228,7 +228,8 @@ Item {
         id: kbWatcher
         active: true
         command: ["serpantinum-core", "watch", "locks"]
-        onMessage: locks => {
+        onMessage: json => {
+            let locks = JSON.parse(json);
             let caps = locks.capsLock ? 1 : 0;
             let num = locks.numLock ? 1 : 0;
             if (!controller.kbInitialized) {

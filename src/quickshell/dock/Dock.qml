@@ -9,7 +9,6 @@ Scope {
 
     Connections {
         target: (typeof Config !== "undefined") ? Config : null
-        function onSettingsLoaded() { dockRoot.configRevision++; }
         function onDataReadyChanged() { dockRoot.configRevision++; }
         function onRawSettingsChanged() { dockRoot.configRevision++; }
     }
@@ -35,9 +34,13 @@ Scope {
                     active: dockRoot.dockEnabled
 
                     Scope {
-                        DockExclusionWindow {
-                            modelData: dockScope.modelData
-                            dockWindow: dockPanel
+                        LazyLoader {
+                            active: dockPanel.dockExclusive
+
+                            DockExclusionWindow {
+                                modelData: dockScope.modelData
+                                dockWindow: dockPanel
+                            }
                         }
 
                         DockWindow {

@@ -25,9 +25,46 @@ Item {
 
     property int workspacesRevision: 0
     property int _fullscreenRevision: 0
+    property bool _wsBumpQueued: false
+    property bool _fsBumpQueued: false
+
+    function _bumpWorkspaces() {
+        if (root._wsBumpQueued) return;
+        root._wsBumpQueued = true;
+        Qt.callLater(root._flushWorkspacesBump);
+    }
+
+    function _flushWorkspacesBump() {
+        root._wsBumpQueued = false;
+        root.workspacesRevision++;
+    }
+
+    function _bumpFullscreen() {
+        if (root._fsBumpQueued) return;
+        root._fsBumpQueued = true;
+        Qt.callLater(root._flushFullscreenBump);
+    }
+
+    function _flushFullscreenBump() {
+        root._fsBumpQueued = false;
+        root._fullscreenRevision++;
+    }
     property bool _ready: false
 
-    Component.onCompleted: _ready = true
+    Component.onCompleted: {
+        _ready = true;
+        _syncActiveToplevelTarget();
+    }
+
+    Component.onDestruction: {
+        activeToplevelConn.target = null;
+    }
+
+    function _syncActiveToplevelTarget() {
+        let raw = (root._ready && typeof ToplevelManager !== "undefined") ? ToplevelManager.activeToplevel : null;
+        let t = (raw !== undefined && raw !== null) ? raw : null;
+        if (activeToplevelConn.target !== t) activeToplevelConn.target = t;
+    }
 
     function _stateSingleton() {
         if (root.name === "niri") return NiriState;
@@ -121,18 +158,30 @@ Item {
         } catch (e) {}
 
         try {
-            if (typeof ToplevelManager !== "undefined" && ToplevelManager.activeToplevel && ToplevelManager.activeToplevel.screens && ToplevelManager.activeToplevel.screens.length > 0) {
-                let s = ToplevelManager.activeToplevel.screens[0];
+            if (root.name === "mango" && MangoState.focusedOutput) {
+                let s = screenByName(MangoState.focusedOutput);
                 if (s) return s;
             }
         } catch (e) {}
 
         try {
-            if (Quickshell.cursorScreen) return Quickshell.cursorScreen;
+            if (root.name === "niri") {
+                let wsMap = NiriState.workspacesMap || {};
+                for (let id in wsMap) {
+                    let ws = wsMap[id];
+                    if (ws && ws.is_focused && ws.output) {
+                        let s = screenByName(ws.output);
+                        if (s) return s;
+                    }
+                }
+            }
         } catch (e) {}
 
         try {
-            if (Quickshell.primaryScreen) return Quickshell.primaryScreen;
+            if (typeof ToplevelManager !== "undefined" && ToplevelManager.activeToplevel && ToplevelManager.activeToplevel.screens && ToplevelManager.activeToplevel.screens.length > 0) {
+                let s = ToplevelManager.activeToplevel.screens[0];
+                if (s) return s;
+            }
         } catch (e) {}
 
         let screens = _screensList();
@@ -341,7 +390,7 @@ Item {
         } else if (root.name === "mango") {
             Quickshell.execDetached(["mmsg", "dispatch", "view," + wsId]);
         } else if (root.name === "umbriel") {
-            UmbrielState.dispatch("workspace-switch", outputName ? [String(wsId), "--output", outputName] : [String(wsId)]);
+            UmbrielState.focusWorkspace(wsId, outputName);
         } else if (root.name === "hyprland") {
             if (typeof Hyprland !== "undefined") {
                 if (Hyprland.usingLua !== false) {
@@ -350,7 +399,7 @@ Item {
                     Hyprland.dispatch("workspace " + wsId);
                 }
             } else {
-                Quickshell.execDetached(["sh", "-c", "hyprctl dispatch 'hl.dsp.focus({ workspace = " + wsId + " })' 2>/dev/null || hyprctl dispatch workspace " + wsId]);
+                Quickshell.execDetached(["sh", "-c", "[ \"$(hyprctl dispatch 'hl.dsp.focus({ workspace = " + wsId + " })' 2>/dev/null)\" = ok ] || hyprctl dispatch workspace " + wsId]);
             }
         }
     }
@@ -393,8 +442,8 @@ Item {
         }
         if (root.name === "hyprland") {
             return enabled
-                ? "hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })' 2>/dev/null || hyprctl dispatch 'hl.dsp.dpms({ action = \"on\" })' 2>/dev/null || hyprctl dispatch dpms on"
-                : "hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })' 2>/dev/null || hyprctl dispatch 'hl.dsp.dpms({ action = \"off\" })' 2>/dev/null || hyprctl dispatch dpms off";
+                ? "[ \"$(hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })' 2>/dev/null)\" = ok ] || [ \"$(hyprctl dispatch 'hl.dsp.dpms({ action = \"on\" })' 2>/dev/null)\" = ok ] || hyprctl dispatch dpms on"
+                : "[ \"$(hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })' 2>/dev/null)\" = ok ] || [ \"$(hyprctl dispatch 'hl.dsp.dpms({ action = \"off\" })' 2>/dev/null)\" = ok ] || hyprctl dispatch dpms off";
         }
         return "";
     }
@@ -520,45 +569,49 @@ Item {
 
     Connections {
         target: (root._ready && root.name === "hyprland" && typeof Hyprland !== "undefined") ? Hyprland : null
-        function onFocusedWorkspaceChanged() { root.workspacesRevision++; root._fullscreenRevision++; }
-        function onFocusedMonitorChanged() { root.workspacesRevision++; root._fullscreenRevision++; }
-        function onActiveToplevelChanged() { root._fullscreenRevision++; }
+        function onFocusedWorkspaceChanged() { root._bumpWorkspaces(); root._bumpFullscreen(); }
+        function onFocusedMonitorChanged() { root._bumpWorkspaces(); root._bumpFullscreen(); }
+        function onActiveToplevelChanged() { root._bumpFullscreen(); }
         function onRawEvent(event) {
             if (!event || !event.name) return;
             let n = event.name;
             if (n === "workspace" || n === "workspacev2" || n === "createworkspace" || n === "destroyworkspace" || n === "moveworkspace" || n === "openwindow" || n === "closewindow" || n === "movewindow" || n === "focusedmon" || n === "activespecial") {
-                root.workspacesRevision++;
+                root._bumpWorkspaces();
             }
             if (n === "fullscreen" || n === "activewindow" || n === "activewindowv2" || n === "workspace" || n === "workspacev2" || n === "focusedmon") {
-                root._fullscreenRevision++;
+                root._bumpFullscreen();
             }
         }
     }
 
     Connections {
         target: (root._ready && root.name === "hyprland" && typeof Hyprland !== "undefined" && Hyprland.workspaces) ? Hyprland.workspaces : null
-        function onValuesChanged() { root.workspacesRevision++; }
+        function onValuesChanged() { root._bumpWorkspaces(); }
     }
 
     Connections {
         target: (root._ready && root.name === "hyprland" && typeof Hyprland !== "undefined" && Hyprland.monitors) ? Hyprland.monitors : null
-        function onValuesChanged() { root.workspacesRevision++; root._fullscreenRevision++; }
+        function onValuesChanged() { root._bumpWorkspaces(); root._bumpFullscreen(); }
     }
 
     Connections {
         target: (root._ready && root.name === "hyprland" && typeof Hyprland !== "undefined" && Hyprland.toplevels) ? Hyprland.toplevels : null
-        function onValuesChanged() { root.workspacesRevision++; root._fullscreenRevision++; }
+        function onValuesChanged() { root._bumpWorkspaces(); root._bumpFullscreen(); }
     }
 
     Connections {
         target: (root._ready && typeof ToplevelManager !== "undefined") ? ToplevelManager : null
-        function onActiveToplevelChanged() { root._fullscreenRevision++; }
+        function onActiveToplevelChanged() {
+            root._syncActiveToplevelTarget();
+            root._bumpFullscreen();
+        }
     }
 
     Connections {
-        target: (root._ready && typeof ToplevelManager !== "undefined" && ToplevelManager.activeToplevel) ? ToplevelManager.activeToplevel : null
+        id: activeToplevelConn
+        target: null
         ignoreUnknownSignals: true
-        function onFullscreenChanged() { root._fullscreenRevision++; }
-        function onScreensChanged() { root._fullscreenRevision++; }
+        function onFullscreenChanged() { root._bumpFullscreen(); }
+        function onScreensChanged() { root._bumpFullscreen(); }
     }
 }

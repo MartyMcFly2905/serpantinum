@@ -12,7 +12,7 @@ BarModuleCard {
     styles: card.tab.timeStyles
     currentStyle: card.tab.timeStyle
     styleSettingId: "bar_timedate_style"
-    styleKeywords: "classic material badge pill time date clock style"
+    styleKeywords: "classic material badge pill christmas festive time date clock style"
     styleIcon: "󰥔"
     styleTitle: I18n.t("guide.bar.timedate.style.title", "Time & date style")
     styleDescription: I18n.t("guide.bar.timedate.style.desc", "Choose the visual style for the clock and date display")
@@ -25,7 +25,8 @@ BarModuleCard {
             property string timeStr: (typeof DateTime !== "undefined" && DateTime.time) ? DateTime.time : "14:28"
             property string hourStr: (typeof DateTime !== "undefined" && DateTime.hour) ? DateTime.hour : "14"
             property string minuteStr: (typeof DateTime !== "undefined" && DateTime.minute) ? DateTime.minute : "28"
-            property string secondStr: (typeof DateTime !== "undefined" && DateTime.second) ? DateTime.second : "00"
+            property string secondStr: (typeof DateTime !== "undefined" && DateTime.second) ? DateTime.second : ""
+            property string ampmStr: (typeof DateTime !== "undefined" && DateTime.ampm) ? DateTime.ampm : ""
             property string dayStr: (typeof DateTime !== "undefined" && DateTime.day) ? DateTime.day : "18"
             property string monthStr: (typeof DateTime !== "undefined" && DateTime.monthShort) ? DateTime.monthShort : "Sep"
             property string fullDateStr: (typeof DateTime !== "undefined" && DateTime.fullDate) ? DateTime.fullDate : "Fri, Sep 18"

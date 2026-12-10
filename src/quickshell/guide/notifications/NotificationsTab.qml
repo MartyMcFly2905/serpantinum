@@ -12,7 +12,12 @@ GuideTab {
     property alias screenSelector: positionRow.screenSelector
     property alias posDropdown: positionRow.posDropdown
     property alias soundDropdown: soundSection.soundDropdown
-    property alias soundPickerPopup: soundPickerPopup
+    property bool _soundsLoaded: false
+
+    function openSoundPicker() {
+        soundPickerLoader.active = true;
+        if (soundPickerLoader.item) soundPickerLoader.item.openPicker();
+    }
 
     property bool selectorOpen: false
     property bool gridEnabled: false
@@ -50,12 +55,14 @@ GuideTab {
         section: "notifications"
         defaults: ({
             "dnd": false,
+            "defaultStyle": "classic",
             "position": "top right",
             "horizontalPosition": notificationsTabRoot.presetRightH,
             "verticalPosition": notificationsTabRoot.presetTopV,
             "sound": true,
             "soundFile": "",
             "showEmptyGraphic": true,
+            "emptyGraphicPath": "",
             "rightClickClose": true,
             "timeoutLow": 5,
             "timeoutNormal": 5,
@@ -84,9 +91,13 @@ GuideTab {
         if (notifSettings.verticalPosition !== undefined) return Number(notifSettings.verticalPosition);
         return presetTopV;
     }
+    readonly property string defaultStyle: String(notifSettings.defaultStyle !== undefined ? notifSettings.defaultStyle : "classic")
     readonly property bool soundEnabled: Boolean(notifSettings.sound !== undefined ? notifSettings.sound : true)
     readonly property string selectedSound: String(notifSettings.soundFile !== undefined ? notifSettings.soundFile : "")
     readonly property bool showEmptyGraphic: Boolean(notifSettings.showEmptyGraphic !== undefined ? notifSettings.showEmptyGraphic : true)
+    readonly property string emptyGraphicPath: String(notifSettings.emptyGraphicPath || "").replace(/^file:\/\//, "")
+    readonly property string defaultEmptyGif: Festive.decorations ? "pushy-christmas.gif" : "pushy.gif"
+    readonly property string emptyGraphicSource: emptyGraphicPath !== "" ? ("file://" + emptyGraphicPath) : (Caching.serpantinumDir ? ("file://" + Caching.serpantinumDir + "/assets/" + defaultEmptyGif) : Qt.resolvedUrl("../../../assets/" + defaultEmptyGif))
     readonly property bool rightClickClose: Boolean(notifSettings.rightClickClose !== undefined ? notifSettings.rightClickClose : true)
     readonly property int timeoutLow: Number(notifSettings.timeoutLow !== undefined ? notifSettings.timeoutLow : 5)
     readonly property int timeoutNormal: Number(notifSettings.timeoutNormal !== undefined ? notifSettings.timeoutNormal : 5)
@@ -263,18 +274,43 @@ GuideTab {
                         }
                     }
                 }
-                soundPickerPopup.close();
+                if (soundPickerLoader.item) soundPickerLoader.item.close();
             }
         }
     }
 
-    SoundPicker {
-        id: soundPickerPopup
-        rootObj: notificationsTabRoot.rootObj
-        onSoundSelected: function(filePath, fileName) {
-            if (filePath && filePath.trim() !== "" && fileName && fileName.trim() !== "") {
-                notificationsTabRoot.installSound(filePath, fileName);
+    function openEmptyGraphicPicker() {
+        emptyGraphicPickerLoader.active = true;
+        emptyGraphicPickerLoader.item.openPicker(emptyGraphicPath);
+    }
+
+    Loader {
+        id: emptyGraphicPickerLoader
+        active: false
+        sourceComponent: ImagePicker {
+            rootObj: notificationsTabRoot.rootObj
+            onImageSelected: function(filePath, fileName) {
+                notificationsTabRoot.updateNotifSetting("emptyGraphicPath", filePath);
             }
+            onClosed: Qt.callLater(function() {
+                if (!opened) emptyGraphicPickerLoader.active = false;
+            })
+        }
+    }
+
+    Loader {
+        id: soundPickerLoader
+        active: false
+        sourceComponent: SoundPicker {
+            rootObj: notificationsTabRoot.rootObj
+            onSoundSelected: function(filePath, fileName) {
+                if (filePath && filePath.trim() !== "" && fileName && fileName.trim() !== "") {
+                    notificationsTabRoot.installSound(filePath, fileName);
+                }
+            }
+            onClosed: Qt.callLater(function() {
+                if (!opened) soundPickerLoader.active = false;
+            })
         }
     }
 
@@ -282,7 +318,12 @@ GuideTab {
         id: reloadSoundsDebounceTimer
         interval: 220
         repeat: false
-        onTriggered: reloadSounds()
+        onTriggered: {
+            if (!notificationsTabRoot._soundsLoaded) {
+                notificationsTabRoot._soundsLoaded = true;
+                reloadSounds();
+            }
+        }
     }
 
     Component.onCompleted: {
@@ -293,12 +334,13 @@ GuideTab {
 
     onVisibleChanged: {
         if (visible) {
-            reloadSoundsDebounceTimer.restart();
+            if (!_soundsLoaded) reloadSoundsDebounceTimer.restart();
         } else {
             notifCfg.flush();
             reloadSoundsDebounceTimer.stop();
             selectorOpen = false;
-            soundPickerPopup.close();
+            if (soundPickerLoader.item) soundPickerLoader.item.close();
+            if (emptyGraphicPickerLoader.item) emptyGraphicPickerLoader.item.close();
             if (posDropdown.isOpen) posDropdown.closePopup();
             if (soundDropdown.isOpen) soundDropdown.closePopup();
         }

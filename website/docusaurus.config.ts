@@ -1,6 +1,7 @@
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
+import changelogPlugin from './plugins/changelog';
 
 const CF_BEACON_TOKEN = 'c2690c3444a34bc4aed5966aa3778e88';
 const FONT_STYLESHEET_URL =
@@ -29,6 +30,15 @@ const config: Config = {
     locales: ['en'],
   },
 
+  customFields: {
+    presetsApi:
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:8787'
+        : 'https://api.serpantinum.dev',
+  },
+
+  plugins: [changelogPlugin],
+
   clientModules: [require.resolve('./src/clientModules/themeMotion.ts')],
 
   scripts: [
@@ -51,9 +61,30 @@ const config: Config = {
     {
       tagName: 'link',
       attributes: {
-        rel: 'stylesheet',
+        rel: 'preload',
+        as: 'style',
         href: FONT_STYLESHEET_URL,
       },
+    },
+    {
+      tagName: 'link',
+      attributes: {
+        id: 'serpantinum-google-fonts',
+        rel: 'stylesheet',
+        href: FONT_STYLESHEET_URL,
+        media: 'print',
+      },
+    },
+    {
+      tagName: 'script',
+      attributes: {},
+      innerHTML:
+        "(function(){var l=document.getElementById('serpantinum-google-fonts');if(!l)return;var a=function(){l.media='all'};if(l.sheet){a()}else{l.addEventListener('load',a,{once:true})}})();",
+    },
+    {
+      tagName: 'noscript',
+      attributes: {},
+      innerHTML: `<link rel="stylesheet" href="${FONT_STYLESHEET_URL}">`,
     },
     {
       tagName: 'link',
@@ -96,7 +127,7 @@ const config: Config = {
         },
         blog: false,
         theme: {
-          customCss: ['./src/css/custom.css', './src/css/docs.css'],
+          customCss: ['./src/css/custom.css', './src/css/docs.css', './src/css/festive.css'],
         },
       } satisfies Preset.Options,
     ],
@@ -124,7 +155,12 @@ const config: Config = {
           position: 'left',
         },
         {
-          href: 'https://github.com/ilyamiro/serpantinum/blob/master/CHANGELOG.md',
+          to: '/presets',
+          label: 'Presets',
+          position: 'left',
+        },
+        {
+          to: '/changelog',
           label: 'Changelog',
           position: 'left',
           className: 'navbar-changelog-link',

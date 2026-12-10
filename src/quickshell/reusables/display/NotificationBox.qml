@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import "../../"
@@ -33,10 +34,19 @@ Item {
 
     property bool dndEnabled: Boolean(Config.rawSettings && Config.rawSettings.notifications && Config.rawSettings.notifications.dnd)
     readonly property bool showEmptyGraphic: (Config.rawSettings && Config.rawSettings.notifications && Config.rawSettings.notifications.showEmptyGraphic !== undefined) ? Boolean(Config.rawSettings.notifications.showEmptyGraphic) : true
+    readonly property string emptyGraphicPath: (Config.rawSettings && Config.rawSettings.notifications) ? String(Config.rawSettings.notifications.emptyGraphicPath || "").replace(/^file:\/\//, "") : ""
 
     property bool isClearingNotifs: false
+    property var expandedGroups: ({})
+
+    function setGroupExpanded(key, val) {
+        if (!key) return;
+        if (val) root.expandedGroups[key] = true;
+        else delete root.expandedGroups[key];
+    }
 
     function clearAllNotifs() {
+        root.expandedGroups = ({});
         if (typeof NotificationManager !== "undefined") {
             if (typeof NotificationManager.clearAll === "function") {
                 NotificationManager.clearAll();
@@ -149,17 +159,10 @@ Item {
             anchors.fill: parent
             radius: parent.radius
             standalone: true
-            surfaceEnabled: root.standaloneBlur
+            surfaceEnabled: root.standaloneBlur && root.visible
             screenOverride: root.blurScreen
             useSnapshot: root.blurScreen !== null
         }
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        radius: root.cornerRadius
-        color: "transparent"
-        visible: root.borderWidth > 0
     }
 
     ColumnLayout {
@@ -234,56 +237,65 @@ Item {
             Layout.fillHeight: true
             clip: true
 
-            ColumnLayout {
+            Loader {
+                id: emptyStateLoader
                 anchors.centerIn: parent
-                spacing: root.s(8)
-                visible: !NotificationManager.groupedHistory || NotificationManager.groupedHistory.count === 0
+                active: root.visible && (!NotificationManager.groupedHistory || NotificationManager.groupedHistory.count === 0)
+                visible: active
+                sourceComponent: Component {
+                    ColumnLayout {
+                        spacing: root.s(8)
 
-                Item {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: root.showEmptyGraphic ? root.emptyGraphicSize : root.s(48)
-                    Layout.preferredHeight: root.showEmptyGraphic ? root.emptyGraphicSize : root.s(48)
-                    visible: true
+                        Item {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: root.showEmptyGraphic ? root.emptyGraphicSize : root.s(48)
+                            Layout.preferredHeight: root.showEmptyGraphic ? root.emptyGraphicSize : root.s(48)
+                            visible: true
 
-                    ImageBox {
-                        id: pushyImg
-                        anchors.fill: parent
-                        size: root.emptyGraphicSize
-                        cornerRadius: root.s(0)
-                        imageRadius: root.s(0)
-                        source: Caching.serpantinumDir ? ("file://" + Caching.serpantinumDir + "/assets/pushy.gif") : Qt.resolvedUrl("../../../assets/pushy.gif")
-                        isGif: true
-                        playing: true
-                        fillMode: Image.PreserveAspectFit
-                        interactive: false
-                        visible: root.showEmptyGraphic
+                            ImageBox {
+                                id: pushyImg
+                                anchors.fill: parent
+                                size: root.emptyGraphicSize
+                                cornerRadius: root.s(0)
+                                imageRadius: root.s(0)
+                                readonly property string defaultGif: Festive.decorations ? "pushy-christmas.gif" : "pushy.gif"
+                                source: root.emptyGraphicPath !== "" ? ("file://" + root.emptyGraphicPath) : (Caching.serpantinumDir ? ("file://" + Caching.serpantinumDir + "/assets/" + defaultGif) : Qt.resolvedUrl("../../../assets/" + defaultGif))
+                                isGif: root.emptyGraphicPath === ""
+                                playing: true
+                                fillMode: Image.PreserveAspectFit
+                                interactive: false
+                                visible: root.showEmptyGraphic
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !root.showEmptyGraphic
+                                text: "󰂚"
+                                font.family: ThemeBackend.iconFont
+                                font.pixelSize: root.s(40)
+                                color: ThemeBackend.surface2
+                            }
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: I18n.t("syspanel.notifications.empty")
+                            font.family: ThemeBackend.fontFamily
+                            font.weight: Font.Medium
+                            font.pixelSize: root.s(12)
+                            color: ThemeBackend.liquidGlass ? ThemeBackend.text : ThemeBackend.overlay0
+                        }
                     }
-
-                    Text {
-                        anchors.centerIn: parent
-                        visible: !root.showEmptyGraphic
-                        text: "󰂚"
-                        font.family: ThemeBackend.iconFont
-                        font.pixelSize: root.s(40)
-                        color: ThemeBackend.surface2
-                    }
-                }
-
-                Text {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: I18n.t("syspanel.notifications.empty")
-                    font.family: ThemeBackend.fontFamily
-                    font.weight: Font.Medium
-                    font.pixelSize: root.s(12)
-                    color: ThemeBackend.liquidGlass ? ThemeBackend.text : ThemeBackend.overlay0
                 }
             }
 
             ListView {
                 id: notifList
+                readonly property real glassScrollY: contentY
                 anchors.fill: parent
-                model: NotificationManager.groupedHistory
+                model: (root.visible || root.isClearingNotifs) ? NotificationManager.groupedHistory : null
                 spacing: root.s(12)
+                cacheBuffer: Math.round(root.s(120))
                 clip: true
                 interactive: !root.isClearingNotifs && (contentHeight > height)
                 boundsBehavior: Flickable.StopAtBounds
@@ -306,11 +318,12 @@ Item {
                 delegate: Item {
                     id: groupWrapper
                     width: ListView.view ? ListView.view.width : 0
-                    height: isSingle ? (singleNotifLoader.item ? singleNotifLoader.item.implicitHeight : 0) : groupTransformItem.implicitHeight
+                    height: isSingle ? (singleNotifLoader.item ? singleNotifLoader.item.implicitHeight : 0) : (groupLoader.item ? groupLoader.item.implicitHeight : 0)
                     implicitHeight: height
 
                     property var memberList: []
                     property string currentItemsJson: typeof itemsJson !== "undefined" ? itemsJson : "[]"
+                    property bool draggingV: false
 
                     property string customType: {
                         let first = (memberList && memberList.length > 0 && memberList[0]) ? memberList[0] : null;
@@ -337,12 +350,18 @@ Item {
                         if (canReuse) {
                             if (isSingle && singleNotifLoader.item && typeof singleNotifLoader.item.forceRead === "function") {
                                 singleNotifLoader.item.forceRead(arr[0].read);
-                            } else if (!isSingle && typeof memberRepeater !== "undefined") {
-                                for (let i = 0; i < memberRepeater.count; i++) {
-                                    let loader = memberRepeater.itemAt(i);
-                                    if (loader && loader.item && typeof loader.item.forceRead === "function") {
-                                        loader.item.forceRead(arr[i].read);
+                            } else if (!isSingle) {
+                                let rep = (groupLoader.item && groupLoader.item.memberRepeaterItem) ? groupLoader.item.memberRepeaterItem : null;
+                                if (rep) {
+                                    for (let i = 0; i < rep.count; i++) {
+                                        let loader = rep.itemAt(i);
+                                        if (loader && loader.item && typeof loader.item.forceRead === "function") {
+                                            loader.item.forceRead(arr[i].read);
+                                        }
                                     }
+                                }
+                                for (let i = 0; i < arr.length && i < memberList.length; i++) {
+                                    memberList[i].read = arr[i].read;
                                 }
                             }
                         } else {
@@ -354,14 +373,25 @@ Item {
                         let arr = [];
                         try { arr = JSON.parse(currentItemsJson); } catch(e) {}
                         memberList = arr;
+                        if (typeof groupKey !== "undefined" && root.expandedGroups[groupKey]) {
+                            isExpanded = true;
+                            groupExpandProgress = 1.0;
+                        }
+                        _ready = true;
                     }
 
                     property int memberCount: typeof count !== "undefined" ? count : memberList.length
                     property bool isSingle: memberCount === 1
+                    property bool _ready: false
                     property bool isExpanded: false
+                    onIsExpandedChanged: {
+                        if (typeof groupKey !== "undefined") {
+                            root.setGroupExpanded(groupKey, isExpanded);
+                        }
+                    }
                     property real groupExpandProgress: isExpanded ? 1.0 : 0.0
                     Behavior on groupExpandProgress {
-                        enabled: !groupHeaderMa.draggingV
+                        enabled: groupWrapper._ready && !groupWrapper.draggingV
                         NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
                     }
 
@@ -475,13 +505,18 @@ Item {
                         when: singleNotifLoader.item !== null
                     }
 
-                    Item {
-                        id: groupTransformItem
-                        visible: !isSingle
+                    Loader {
+                        id: groupLoader
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        implicitHeight: groupCol.implicitHeight
-                        Behavior on implicitHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+                        visible: !groupWrapper.isSingle
+                        active: !groupWrapper.isSingle
+                        sourceComponent: Component {
+                            Item {
+                                id: groupTransformItem
+                                readonly property var memberRepeaterItem: membersLoader.item ? membersLoader.item.repeater : null
+                                implicitHeight: groupCol.implicitHeight
+                                Behavior on implicitHeight { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
                         ColumnLayout {
                             id: groupCol
@@ -493,7 +528,44 @@ Item {
                             Item {
                                 id: groupHeaderWrapper
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: root.s(60)
+                                Layout.preferredHeight: groupStyle.isChristmas ? root.s(72) : root.s(60)
+
+                                Item {
+                                    id: groupStyle
+                                    visible: false
+                                    readonly property string styleType: groupWrapper.customType === "system" ? "battery" : groupWrapper.customType
+                                    readonly property string cardStyle: {
+                                        let n = Config.rawSettings ? Config.rawSettings.notifications : null;
+                                        let v = n ? n[styleType + "Style"] : undefined;
+                                        return v ? String(v) : "classic";
+                                    }
+                                    readonly property bool isChristmas: cardStyle === "christmas"
+                                    readonly property bool isMaterial: cardStyle === "material"
+                                    readonly property bool styled: isChristmas || isMaterial
+                                    function s(v) { return root.s(v); }
+                                    readonly property real cardRadius: isChristmas ? Math.max(root.cardRadius, root.s(16)) : (isMaterial ? Math.max(root.cardRadius, root.s(20)) : root.cardRadius)
+                                    readonly property real contentTopPad: (groupHeaderWrapper.height - root.s(40)) / 2
+                                    readonly property color accentColor: isChristmas ? Festive.green : ThemeBackend.mauve
+                                    readonly property bool decorActive: groupHeaderWrapper.visible && root.visible
+                                    readonly property bool isHovered: groupHeaderMa.containsMouse
+                                    readonly property bool showIcon: true
+                                    readonly property int urgency: 1
+                                    readonly property real timestamp: typeof latestTimestamp !== "undefined" && latestTimestamp ? latestTimestamp : 1
+                                    readonly property color surface: isChristmas ? Qt.tint(ThemeBackend.surface1, Qt.rgba(Festive.green.r, Festive.green.g, Festive.green.b, 0.08)) : (isMaterial ? Qt.tint(ThemeBackend.surface1, Qt.rgba(ThemeBackend.mauve.r, ThemeBackend.mauve.g, ThemeBackend.mauve.b, 0.07)) : ThemeBackend.surface1)
+
+                                    function loadDecor(loader, file) {
+                                        if (file === "") loader.source = "";
+                                        else loader.setSource(Qt.resolvedUrl("../../notifications/styles/" + file), { card: groupStyle });
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: groupHeaderMask
+                                    anchors.fill: groupHeaderCard
+                                    radius: groupStyle.cardRadius
+                                    visible: false
+                                    layer.enabled: groupStyle.styled && root.visible
+                                }
 
                                 Rectangle {
                                     id: groupUnderShadow
@@ -517,7 +589,7 @@ Item {
                                     anchors.rightMargin: root.s(4)
                                     anchors.topMargin: root.s(4)
                                     height: groupHeaderCard.height
-                                    radius: root.cardRadius
+                                    radius: groupStyle.cardRadius
                                     color: stackGlass.active ? "transparent" : ThemeBackend.faded(Qt.darker(ThemeBackend.surface1, 1.08))
                                     z: -1
                                     opacity: Math.max(0.0, 1.0 - groupWrapper.groupExpandProgress * 2.0)
@@ -546,8 +618,16 @@ Item {
                                 Rectangle {
                                     id: groupHeaderCard
                                     anchors.fill: parent
-                                    radius: root.cardRadius
-                                    property color baseColor: (typeof unreadCount !== "undefined" && unreadCount > 0) ? Qt.lighter(ThemeBackend.surface1, 1.05) : ThemeBackend.surface1
+                                    radius: groupStyle.cardRadius
+                                    property color baseColor: (typeof unreadCount !== "undefined" && unreadCount > 0) ? Qt.lighter(groupStyle.surface, 1.05) : groupStyle.surface
+                                    layer.enabled: groupStyle.styled && root.visible
+                                    layer.smooth: true
+                                    layer.effect: MultiEffect {
+                                        maskEnabled: true
+                                        maskSource: groupHeaderMask
+                                        maskThresholdMin: 0.5
+                                        maskSpreadAtMin: 1.0
+                                    }
                                     color: headerGlass.active ? "transparent" : ThemeBackend.faded((groupHeaderMa.pressed && !groupHeaderMa.draggingH && !groupHeaderMa.draggingV) ? Qt.darker(baseColor, 1.1) : (groupHeaderMa.containsMouse && !groupHeaderMa.draggingH && !groupHeaderMa.draggingV ? Qt.lighter(baseColor, 1.05) : baseColor))
                                     scale: (groupHeaderMa.pressed && !groupHeaderMa.draggingH && !groupHeaderMa.draggingV) ? 0.98 : 1.0
                                     Behavior on color { enabled: !groupHeaderMa.draggingH && !groupHeaderMa.draggingV; ColorAnimation { duration: 150 } }
@@ -564,6 +644,14 @@ Item {
                                         Behavior on press { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
                                     }
 
+                                    Loader {
+                                        id: groupDecorUnder
+                                        anchors.fill: parent
+                                        readonly property string file: groupStyle.isChristmas ? "ChristmasUnder.qml" : (groupStyle.isMaterial ? "MaterialDecor.qml" : "")
+                                        onFileChanged: groupStyle.loadDecor(groupDecorUnder, file)
+                                        Component.onCompleted: groupStyle.loadDecor(groupDecorUnder, file)
+                                    }
+
                                     MouseArea {
                                         id: groupHeaderMa
                                         anchors.fill: parent
@@ -575,6 +663,7 @@ Item {
                                         property real startRootY: 0
                                         property bool draggingH: false
                                         property bool draggingV: false
+                                        onDraggingVChanged: groupWrapper.draggingV = draggingV
 
                                         onPressed: (mouse) => {
                                             let pt = mapToItem(root, mouse.x, mouse.y);
@@ -679,6 +768,7 @@ Item {
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: root.s(10)
+                                                visible: !groupStyle.isMaterial
                                                 color: groupIconGlass.active ? "transparent" : ThemeBackend.faded(ThemeBackend.surface2)
 
                                                 GlassFill {
@@ -909,106 +999,124 @@ Item {
                                             }
                                         }
                                     }
+
+                                    Loader {
+                                        id: groupDecorOver
+                                        anchors.fill: parent
+                                        z: 2
+                                        readonly property string file: groupStyle.isChristmas ? "ChristmasOver.qml" : ""
+                                        onFileChanged: groupStyle.loadDecor(groupDecorOver, file)
+                                        Component.onCompleted: groupStyle.loadDecor(groupDecorOver, file)
+                                    }
                                 }
                             }
 
                             Item {
                                 id: expandedMembersContainer
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: membersRowLayout.implicitHeight * groupWrapper.groupExpandProgress
-                                implicitHeight: membersRowLayout.implicitHeight * groupWrapper.groupExpandProgress
+                                Layout.preferredHeight: (membersLoader.item ? membersLoader.item.implicitHeight : 0) * groupWrapper.groupExpandProgress
+                                implicitHeight: (membersLoader.item ? membersLoader.item.implicitHeight : 0) * groupWrapper.groupExpandProgress
                                 opacity: Math.max(0.0, (groupWrapper.groupExpandProgress - 0.15) / 0.85)
                                 visible: groupWrapper.groupExpandProgress > 0.001
                                 clip: true
 
-                                RowLayout {
-                                    id: membersRowLayout
-                                    layoutDirection: I18n.layoutDirection
+                                Loader {
+                                    id: membersLoader
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
-                                    spacing: root.s(8)
+                                    active: groupWrapper.isExpanded || groupWrapper.groupExpandProgress > 0.001
+                                    sourceComponent: Component {
+                                        RowLayout {
+                                            id: membersRowLayout
+                                            readonly property alias repeater: memberRepeater
+                                            layoutDirection: I18n.layoutDirection
+                                            spacing: root.s(8)
 
-                                    Item {
-                                        Layout.preferredWidth: root.s(14)
-                                        Layout.fillHeight: true
+                                            Item {
+                                                Layout.preferredWidth: root.s(14)
+                                                Layout.fillHeight: true
 
-                                        Rectangle {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            anchors.top: parent.top
-                                            anchors.bottom: parent.bottom
-                                            anchors.bottomMargin: root.s(8)
-                                            width: Math.max(1, root.s(2))
-                                            radius: root.s(1)
-                                            color: ThemeBackend.liquidGlass ? Qt.alpha(ThemeBackend.text, 0.35) : Qt.rgba(ThemeBackend.surface2.r, ThemeBackend.surface2.g, ThemeBackend.surface2.b, 0.7)
-                                        }
-                                    }
+                                                Rectangle {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.bottomMargin: root.s(8)
+                                                    width: Math.max(1, root.s(2))
+                                                    radius: root.s(1)
+                                                    color: ThemeBackend.liquidGlass ? Qt.alpha(ThemeBackend.text, 0.35) : Qt.rgba(ThemeBackend.surface2.r, ThemeBackend.surface2.g, ThemeBackend.surface2.b, 0.7)
+                                                }
+                                            }
 
-                                    ColumnLayout {
-                                        id: membersCol
-                                        Layout.fillWidth: true
-                                        spacing: root.s(8)
-
-                                        Repeater {
-                                            id: memberRepeater
-                                            model: groupWrapper.memberList
-
-                                            delegate: Loader {
-                                                id: memberNotifLoader
+                                            ColumnLayout {
+                                                id: membersCol
                                                 Layout.fillWidth: true
+                                                spacing: root.s(8)
 
-                                                property var memberData: modelData
-                                                property var memberUid: memberData && memberData.uid !== undefined ? memberData.uid : -1
+                                                Repeater {
+                                                    id: memberRepeater
+                                                    model: groupWrapper.memberList
 
-                                                QtObject {
-                                                    id: memberDelegateWrapper
-                                                    property var nData: memberData
-                                                    property var nUid: memberUid
-                                                    property var realNotif: NotificationManager.liveNotifs && memberUid !== -1 ? NotificationManager.liveNotifs[memberUid] : null
-                                                    property bool isPopupContext: false
-                                                    property var actionArray: {
-                                                        try {
-                                                            let aj = memberData ? memberData.actionsJson : "";
-                                                            return aj ? JSON.parse(aj) : [];
-                                                        } catch (e) {
-                                                            return [];
+                                                    delegate: Loader {
+                                                        id: memberNotifLoader
+                                                        Layout.fillWidth: true
+
+                                                        property var memberData: modelData
+                                                        property var memberUid: memberData && memberData.uid !== undefined ? memberData.uid : -1
+
+                                                        QtObject {
+                                                            id: memberDelegateWrapper
+                                                            property var nData: memberData
+                                                            property var nUid: memberUid
+                                                            property var realNotif: NotificationManager.liveNotifs && memberUid !== -1 ? NotificationManager.liveNotifs[memberUid] : null
+                                                            property bool isPopupContext: false
+                                                            property var actionArray: {
+                                                                try {
+                                                                    let aj = memberData ? memberData.actionsJson : "";
+                                                                    return aj ? JSON.parse(aj) : [];
+                                                                } catch (e) {
+                                                                    return [];
+                                                                }
+                                                            }
+                                                            function removeThisNotif() {
+                                                                if (memberUid !== -1) {
+                                                                    NotificationManager.dismissNotification(memberUid);
+                                                                }
+                                                            }
+                                                        }
+
+                                                        source: {
+                                                            if (!memberData) return "";
+                                                            return NotificationManager.resolveType({
+                                                                appName: memberData.appName || displayName || "",
+                                                                image: memberData.image || memberData.imagePath || ""
+                                                            }, "../../notifications/types/").componentUrl;
+                                                        }
+
+                                                        onLoaded: {
+                                                            if (item) {
+                                                                item.root = root.rootContext ? root.rootContext : root;
+                                                                item.delegateWrapper = memberDelegateWrapper;
+                                                                item.model = memberData;
+                                                                if (item.hasOwnProperty("showIcon")) item.showIcon = true;
+                                                            }
+                                                        }
+
+                                                        Binding {
+                                                            target: memberNotifLoader.item
+                                                            property: "model"
+                                                            value: memberData
+                                                            when: memberNotifLoader.item !== null
                                                         }
                                                     }
-                                                    function removeThisNotif() {
-                                                        if (memberUid !== -1) {
-                                                            NotificationManager.dismissNotification(memberUid);
-                                                        }
-                                                    }
-                                                }
-
-                                                source: {
-                                                    if (!memberData) return "";
-                                                    return NotificationManager.resolveType({
-                                                        appName: memberData.appName || displayName || "",
-                                                        image: memberData.image || memberData.imagePath || ""
-                                                    }, "../../notifications/types/").componentUrl;
-                                                }
-
-                                                onLoaded: {
-                                                    if (item) {
-                                                        item.root = root.rootContext ? root.rootContext : root;
-                                                        item.delegateWrapper = memberDelegateWrapper;
-                                                        item.model = memberData;
-                                                        if (item.hasOwnProperty("showIcon")) item.showIcon = true;
-                                                    }
-                                                }
-
-                                                Binding {
-                                                    target: memberNotifLoader.item
-                                                    property: "model"
-                                                    value: memberData
-                                                    when: memberNotifLoader.item !== null
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
                         }
                     }
                 }

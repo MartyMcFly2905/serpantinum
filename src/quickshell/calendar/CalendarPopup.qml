@@ -233,7 +233,7 @@ Item {
         return window.dayData && window.dayData.hex ? window.dayData.hex : ThemeBackend.mauve;
     }
 
-    readonly property string cityName: (typeof Location !== "undefined" && Location.city && Location.city !== "") ? Location.city : (window.weatherData && window.weatherData.city ? window.weatherData.city : "")
+    readonly property string cityName: (Location.city && Location.city !== "") ? Location.city : (window.weatherData && window.weatherData.city ? window.weatherData.city : "")
 
     readonly property int hourCount: window.vertical ? 6 : 8
 
@@ -1170,7 +1170,7 @@ Item {
                                         delegate: Item {
                                             id: hourPill
                                             required property int index
-                                            readonly property int slotIndex: hourStrip.poolBase + index
+                                            readonly property int slotIndex: hourStrip.poolBase + ((index - hourStrip.poolBase) % hourStrip.poolSize + hourStrip.poolSize) % hourStrip.poolSize
                                             readonly property var slotData: slotIndex >= 0 && slotIndex < window.stripSlots.length ? window.stripSlots[slotIndex] : null
                                             readonly property bool isHighlighted: slotIndex === window.liveHourIndex
                                             readonly property bool glassActive: hourGlassLoader.item !== null && hourGlassLoader.item.active

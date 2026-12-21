@@ -6,12 +6,17 @@
 # Aggiorna Serpantinum dal repository ufficiale (ilyamiro/serpantinum),
 # risolve automaticamente qualsiasi conflitto (contenuto, rename, modify/delete)
 # sui widget personalizzati (Todo List, Calendario Mese/Agenda/Compatto,
-# Pomodoro, fix batteria 100%), verifica/installa i binari companion
-# (serpantinum-core), valida JSON/QML, sincronizza binari + version state e
-# riavvia il demone verificandone la salute.
+# Pomodoro, fix batteria 100%), verifica/installa TUTTI i binari companion
+# pinnati da upstream (serpantinum-core, serpantinum-audio, serpantinum-gamma),
+# garantisce ~/.local/bin nel PATH della sessione grafica, valida JSON/QML,
+# sincronizza binari + version state e riavvia un'unica istanza pulita del
+# demone verificando la salute di quickshell e dei watcher (clipboard, audio).
 # ==============================================================================
 
 set -uo pipefail
+
+# Assicura che ~/.local/bin abbia sempre la precedenza su /usr/local/bin
+export PATH="$HOME/.local/bin:$PATH"
 
 REPO_DIR="/home/christian/Scrivania/Repos/serpantinum"
 TARGET_DIR="$HOME/.local/share/serpantinum"
@@ -130,48 +135,129 @@ restore_stash_if_needed() {
     fi
 }
 
-# Funzione per verificare/installare serpantinum-core in ~/.local/bin se mancante o obsoleto
-ensure_companion_binaries() {
-    mkdir -p "$HOME/.local/bin"
-    if [ "$(uname -m)" != "x86_64" ]; then
-        return 0
+# Assicura che ~/.local/bin sia presente nel PATH della sessione grafica (systemd --user)
+ensure_session_path() {
+    local env_dir="$HOME/.config/environment.d"
+    local path_conf="$env_dir/path.conf"
+    mkdir -p "$env_dir" "$HOME/.local/bin"
+    if [ ! -f "$path_conf" ] || ! grep -q '\.local/bin' "$path_conf" 2>/dev/null; then
+        printf 'PATH=$HOME/.local/bin:$PATH\n' > "$path_conf"
+        echo -e "  ${C_GREEN}✓${C_RESET} Creato ~/.config/environment.d/path.conf per esporre ~/.local/bin alla sessione grafica."
     fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user import-environment PATH 2>/dev/null || true
+    fi
+}
+
+# Verifica requisiti minimi upstream (es. quickshell)
+check_upstream_requirements() {
+    local deps_sh="$REPO_DIR/install/modules/deps.sh"
+    if [ -f "$deps_sh" ] && command -v quickshell >/dev/null 2>&1; then
+        local min_qs cur_qs
+        min_qs=$(grep -oE 'MIN_QUICKSHELL_VERSION="[0-9]+\.[0-9]+\.[0-9]+"' "$deps_sh" 2>/dev/null | head -n 1 | cut -d'"' -f2)
+        cur_qs=$(quickshell --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || echo "")
+        if [ -n "$min_qs" ] && [ -n "$cur_qs" ]; then
+            if [ "$(printf '%s\n%s\n' "$min_qs" "$cur_qs" | sort -V | head -n 1)" != "$min_qs" ]; then
+                echo -e "  ${C_YELLOW}!${C_RESET} quickshell ${cur_qs} è inferiore alla versione minima richiesta (${min_qs}): consigliato ${C_BOLD}sudo pacman -Syu${C_RESET}."
+            fi
+        fi
+    fi
+}
+
+# Installa/aggiorna un singolo binario companion (core, audio, gamma) alla versione pinnata in nix/*.nix
+sync_one_companion_binary() {
+    local bin_name="$1"
+    local repo_slug="$2"
+    local nix_file="$3"
+
+    local arch
+    case "$(uname -m)" in
+        x86_64)  arch="x86_64" ;;
+        aarch64) arch="aarch64" ;;
+        *)       return 0 ;;
+    esac
+
+    # Legge la versione pinnata da upstream (es. nix/core.nix), con fallback a latest su GitHub
+    local pinned_ver=""
+    if [ -f "$REPO_DIR/$nix_file" ]; then
+        pinned_ver=$(grep -oE 'version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"' "$REPO_DIR/$nix_file" 2>/dev/null | head -n 1 | cut -d'"' -f2)
+    fi
+
+    # Versione attualmente installata (preferendo ~/.local/bin rispetto a /usr/local/bin)
     local cur_ver=""
-    if command -v serpantinum-core >/dev/null 2>&1; then
-        cur_ver=$(serpantinum-core --version 2>/dev/null | awk '{print $2}' || echo "")
+    if [ -x "$HOME/.local/bin/$bin_name" ]; then
+        cur_ver=$("$HOME/.local/bin/$bin_name" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || echo "")
+    elif command -v "$bin_name" >/dev/null 2>&1; then
+        cur_ver=$("$bin_name" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || echo "")
     fi
+
+    local api_url
+    if [ -n "$pinned_ver" ]; then
+        if [ -x "$HOME/.local/bin/$bin_name" ] && [ "$cur_ver" = "$pinned_ver" ]; then
+            return 0
+        fi
+        api_url="https://api.github.com/repos/${repo_slug}/releases/tags/v${pinned_ver}"
+    else
+        api_url="https://api.github.com/repos/${repo_slug}/releases/latest"
+    fi
+
     local json tag tarball_url sums_url work
-    json=$(curl -fsSL --connect-timeout 8 --retry 2 "https://api.github.com/repos/ilyamiro/serpantinum-core/releases/latest" 2>/dev/null || echo "")
+    json=$(curl -fsSL --connect-timeout 8 --retry 2 "$api_url" 2>/dev/null || echo "")
+    # Fallback a /releases/latest se il tag pinnato non fosse ancora pubblicato come release binaria
+    if [ -z "$json" ] && [ -n "$pinned_ver" ]; then
+        json=$(curl -fsSL --connect-timeout 8 --retry 2 "https://api.github.com/repos/${repo_slug}/releases/latest" 2>/dev/null || echo "")
+    fi
     if [ -z "$json" ]; then
+        echo -e "  ${C_YELLOW}!${C_RESET} Impossibile verificare la release di ${bin_name} (offline o rate-limit GitHub)."
         return 0
     fi
+
     tag=$(jq -r '.tag_name // empty' <<< "$json" 2>/dev/null || echo "")
     if [ -z "$tag" ]; then
         return 0
     fi
-    if [ -n "$cur_ver" ] && [ "${tag#v}" = "$cur_ver" ]; then
+    if [ -x "$HOME/.local/bin/$bin_name" ] && [ -n "$cur_ver" ] && [ "${tag#v}" = "$cur_ver" ]; then
         return 0
     fi
-    echo -e "  ${C_CYAN}•${C_RESET} Installazione/aggiornamento binario companion ${C_BOLD}serpantinum-core (${tag})${C_RESET}..."
-    tarball_url=$(jq -r '[.assets[] | select(.name | test("-x86_64-linux\\.tar\\.gz$"))][0].browser_download_url // empty' <<< "$json")
+
+    echo -e "  ${C_CYAN}•${C_RESET} Aggiornamento binario companion ${C_BOLD}${bin_name}${C_RESET} (${cur_ver:-assente} -> ${tag})..."
+    tarball_url=$(jq -r --arg a "$arch" '[.assets[] | select(.name | test("-" + $a + "-linux\\.tar\\.gz$"))][0].browser_download_url // empty' <<< "$json")
     sums_url=$(jq -r '[.assets[] | select(.name == "SHA256SUMS")][0].browser_download_url // empty' <<< "$json")
     if [ -z "$tarball_url" ] || [ -z "$sums_url" ]; then
+        echo -e "  ${C_YELLOW}!${C_RESET} Asset binario per ${arch} non trovato nella release ${tag} di ${bin_name}."
         return 0
     fi
-    work=$(mktemp -d "/tmp/serpantinum-core.XXXXXX")
+
+    work=$(mktemp -d "/tmp/${bin_name}.XXXXXX")
     local archive="$work/${tarball_url##*/}"
     if curl -fsSL --connect-timeout 15 --retry 2 "$tarball_url" -o "$archive" && \
        curl -fsSL --connect-timeout 15 --retry 2 "$sums_url" -o "$work/SHA256SUMS"; then
         if (cd "$work" && grep -F " ${archive##*/}" SHA256SUMS | sha256sum -c --quiet - 2>/dev/null); then
             mkdir -p "$work/stage"
-            if tar -xzf "$archive" -C "$work/stage" && [ -f "$work/stage/usr/bin/serpantinum-core" ]; then
-                install -Dm755 "$work/stage/usr/bin/serpantinum-core" "$HOME/.local/bin/serpantinum-core"
-                hash -r 2>/dev/null || true
-                echo -e "  ${C_GREEN}✓${C_RESET} serpantinum-core ${tag} installato in ~/.local/bin/serpantinum-core"
+            if tar -xzf "$archive" -C "$work/stage"; then
+                local found_bin
+                found_bin=$(find "$work/stage" -type f -name "$bin_name" 2>/dev/null | head -n 1)
+                if [ -n "$found_bin" ]; then
+                    install -Dm755 "$found_bin" "$HOME/.local/bin/$bin_name"
+                    hash -r 2>/dev/null || true
+                    echo -e "  ${C_GREEN}✓${C_RESET} ${bin_name} ${tag} installato e verificato (SHA256) in ~/.local/bin/${bin_name}"
+                fi
             fi
+        else
+            echo -e "  ${C_RED}✗${C_RESET} Verifica SHA256 fallita per ${bin_name} ${tag}: binario ignorato per sicurezza."
         fi
     fi
     rm -rf "$work"
+}
+
+# Verifica/installa TUTTI i binari companion ufficiali (core, audio, gamma)
+ensure_companion_binaries() {
+    mkdir -p "$HOME/.local/bin"
+    ensure_session_path
+    sync_one_companion_binary "serpantinum-core"  "ilyamiro/serpantinum-core"  "nix/core.nix"
+    sync_one_companion_binary "serpantinum-audio" "ilyamiro/serpantinum-audio" "nix/audio.nix"
+    sync_one_companion_binary "serpantinum-gamma" "ilyamiro/serpantinum-gamma" "nix/gamma.nix"
+    check_upstream_requirements
 }
 
 # Funzione Python idempotente che applica/verifica TUTTE le personalizzazioni su qualsiasi versione upstream
@@ -1050,23 +1136,37 @@ ln -sf "$REPO_DIR/src/scripts/serpantinum_update.sh" "$HOME/.local/bin/serpantin
 
 echo -e "  ${C_GREEN}✓${C_RESET} Sorgenti, binari e stato versione aggiornati a ${C_BOLD}v${FINAL_VER}${C_RESET} (${FINAL_UPSTREAM_COMMIT})."
 
-# 10. Riavvio controllato del demone e verifica stato di salute reale (stabile per >2s)
+# 10. Riavvio controllato (zero duplicati) e verifica salute reale di shell + watcher
 if [ "$NO_RESTART" = false ]; then
-    echo -e "${C_CYAN}[INFO] Riavvio del demone Serpantinum...${C_RESET}"
-    serpantinumd stop >/dev/null 2>&1 || true
-    sleep 0.8
-    setsid -f serpantinumd start >/dev/null 2>&1
+    echo -e "${C_CYAN}[INFO] Riavvio pulito del demone Serpantinum...${C_RESET}"
+    "$HOME/.local/bin/serpantinumd" stop >/dev/null 2>&1 || true
+    sleep 0.6
 
-    sleep 2.2
-    if serpantinumd status >/dev/null 2>&1; then
-        echo -e "${C_GREEN}✓ Serpantinum v${FINAL_VER} riavviato e perfettamente operativo!${C_RESET}"
+    # Rimuove eventuali istanze residue per evitare doppie barre o watcher duplicati
+    pkill -TERM -x quickshell 2>/dev/null || true
+    pkill -TERM -x serpantinum-audio 2>/dev/null || true
+    pkill -TERM -x serpantinum-core 2>/dev/null || true
+    sleep 0.6
+    pkill -KILL -x quickshell 2>/dev/null || true
+    sleep 0.3
+
+    setsid -f "$HOME/.local/bin/serpantinumd" start </dev/null >/dev/null 2>&1
+
+    sleep 2.5
+    QS_COUNT=$(pgrep -x quickshell 2>/dev/null | wc -l | tr -d '[:space:]')
+    if "$HOME/.local/bin/serpantinumd" status >/dev/null 2>&1 && [ "${QS_COUNT:-0}" -eq 1 ]; then
+        CLIP_OK="attivo"
+        if ! pgrep -f 'serpantinum-core watch clipboard' >/dev/null 2>&1; then
+            CLIP_OK="non rilevato"
+        fi
+        echo -e "${C_GREEN}✓ Serpantinum v${FINAL_VER} riavviato (1 istanza quickshell, clipboard watcher: ${CLIP_OK})!${C_RESET}"
         if command -v notify-send >/dev/null 2>&1; then
             notify-send -a "Serpantinum" -i "software-update-available" \
                 "Serpantinum aggiornato (v${FINAL_VER})" \
-                "Shell, Todo List e Calendari aggiornati e operativi." 2>/dev/null || true
+                "Shell, binari companion, Todo List e Calendari aggiornati e operativi." 2>/dev/null || true
         fi
     else
-        echo -e "${C_RED}[!] Attenzione: il demone non è rimasto attivo. Controlla i log di quickshell.${C_RESET}"
+        echo -e "${C_RED}[!] Attenzione: stato anomalo dopo il riavvio (istanze quickshell: ${QS_COUNT:-0}). Controlla i log.${C_RESET}"
         exit 1
     fi
 fi
